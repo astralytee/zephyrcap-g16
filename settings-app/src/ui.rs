@@ -518,16 +518,48 @@ impl SettingsApp {
 
         ui.add_space(6.0);
         ui.checkbox(&mut self.cfg.capture_mic, "Capture Microphone");
-        ui.add_enabled(
-            self.cfg.capture_mic,
-            egui::Slider::new(&mut self.cfg.mic_volume, 0..=200).suffix("%").text("Microphone Gain"),
-        );
-        ui.add_enabled(
-            self.cfg.capture_mic,
-            egui::Slider::new(&mut self.cfg.mic_noise_gate_db, -80..=-10)
-                .text("Mic Noise Gate (-80 dB = Off)")
-                .suffix(" dB"),
-        );
+        ui.add_enabled_ui(self.cfg.capture_mic, |ui| {
+            let selected_label = if self.cfg.mic_device.eq_ignore_ascii_case("default") || self.cfg.mic_device.is_empty() {
+                "Windows Default Microphone".to_string()
+            } else {
+                self.cfg.mic_device.clone()
+            };
+            egui::ComboBox::from_label("Microphone Input Device")
+                .selected_text(selected_label)
+                .width(340.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut self.cfg.mic_device,
+                        "Microphone Array".to_string(),
+                        "Microphone Array (Auto-Match Built-in Array)",
+                    );
+                    ui.selectable_value(
+                        &mut self.cfg.mic_device,
+                        "default".to_string(),
+                        "Windows Default Microphone",
+                    );
+                    if let Some(st) = &self.status {
+                        for dev in &st.available_mics {
+                            ui.selectable_value(&mut self.cfg.mic_device, dev.clone(), dev);
+                        }
+                    }
+                });
+            if let Some(st) = &self.status {
+                if !st.mic_device_name.is_empty() {
+                    ui.label(
+                        RichText::new(format!("Active microphone: {}", st.mic_device_name))
+                            .small()
+                            .color(Color32::from_rgb(52, 211, 153)),
+                    );
+                }
+            }
+            ui.add(egui::Slider::new(&mut self.cfg.mic_volume, 0..=200).suffix("%").text("Microphone Gain"));
+            ui.add(
+                egui::Slider::new(&mut self.cfg.mic_noise_gate_db, -80..=-10)
+                    .text("Mic Noise Gate (-80 dB = Off)")
+                    .suffix(" dB"),
+            );
+        });
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {

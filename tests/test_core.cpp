@@ -36,6 +36,7 @@ void testConfigRoundTrip() {
     orig.maxBufferMB = 8192;
     orig.minFreeDiskGB = 15;
     orig.audioBitrateKbps = 192;
+    orig.micDevice = "Microphone Array (Realtek(R) Audio)";
     orig.audioTrackMode = AudioTrackMode::MixedAndSeparate;
     orig.systemVolumePct = 125;
     orig.micVolumePct = 85;
@@ -57,9 +58,11 @@ void testConfigRoundTrip() {
     CHECK(parsed.bufferSeconds == 1200);
     CHECK(parsed.maxBufferMB == 8192);
     CHECK(parsed.minFreeDiskGB == 15);
+    CHECK(parsed.micDevice == "Microphone Array (Realtek(R) Audio)");
     CHECK(parsed.audioTrackMode == AudioTrackMode::MixedAndSeparate);
     CHECK(parsed.systemVolumePct == 125);
     CHECK(AppConfig::defaultConfig().audioTrackMode == AudioTrackMode::Separate);
+    CHECK(AppConfig::defaultConfig().micDevice == "Microphone Array");
     CHECK(parsed.micVolumePct == 85);
     CHECK(parsed.micNoiseGateDb == -45);
     CHECK(parsed.hotkeySaveReplay == "Ctrl+Shift+S");

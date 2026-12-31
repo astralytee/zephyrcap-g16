@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <string>
 #include <vector>
 
 namespace zephyrcap {
@@ -20,9 +21,13 @@ public:
     AudioCapture() = default;
     ~AudioCapture();
 
-    bool init(bool captureSystem, bool captureMic, uint32_t sysVolPct = 100, uint32_t micVolPct = 100, int32_t micNoiseGateDb = -80);
+    bool init(bool captureSystem, bool captureMic,
+              const std::string& micDevicePref = "Microphone Array",
+              uint32_t sysVolPct = 100, uint32_t micVolPct = 100, int32_t micNoiseGateDb = -80);
     bool start();
     void shutdown();
+
+    static std::vector<std::string> enumerateCaptureDevices();
 
     void setVolumes(uint32_t sysVolPct, uint32_t micVolPct, int32_t micNoiseGateDb);
     void setMicMuted(bool muted) { m_micMuted.store(muted, std::memory_order_release); }
@@ -43,6 +48,7 @@ public:
     uint32_t sampleRate() const { return m_sampleRate; }
     bool hasSystem() const { return m_sysClient != nullptr; }
     bool hasMic() const { return m_micClient != nullptr; }
+    const std::string& micDeviceName() const { return m_micDeviceName; }
 
 private:
     struct StreamInfo {
@@ -53,9 +59,11 @@ private:
     };
 
     bool initEndpoint(bool isLoopback,
+                      const std::string& preferredName,
                       Microsoft::WRL::ComPtr<IAudioClient>& client,
                       Microsoft::WRL::ComPtr<IAudioCaptureClient>& capture,
-                      StreamInfo& info);
+                      StreamInfo& info,
+                      std::string* outFriendlyName = nullptr);
     static void drainToStereoFloat(IAudioCaptureClient* cap, const StreamInfo& info,
                                    uint32_t targetRate, std::deque<float>& outQueue);
 
@@ -66,6 +74,7 @@ private:
     Microsoft::WRL::ComPtr<IAudioClient> m_micClient;
     Microsoft::WRL::ComPtr<IAudioCaptureClient> m_micCapture;
     StreamInfo m_micInfo{};
+    std::string m_micDeviceName;
 
     uint32_t m_sampleRate = 48000;
     std::atomic<float> m_sysGain{ 1.0f };

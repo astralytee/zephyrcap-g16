@@ -54,6 +54,13 @@ std::string EngineStatus::toJson() const {
         << "\"audio_active\":" << (audioActive ? "true" : "false") << ","
         << "\"mic_active\":" << (micActive ? "true" : "false") << ","
         << "\"mic_muted\":" << (micMuted ? "true" : "false") << ","
+        << "\"mic_device_name\":\"" << jsonEscape(micDeviceName) << "\","
+        << "\"available_mics\":[";
+    for (size_t i = 0; i < availableMics.size(); ++i) {
+        if (i > 0) oss << ",";
+        oss << "\"" << jsonEscape(availableMics[i]) << "\"";
+    }
+    oss << "],"
         << "\"audio_track_mode\":\"" << audioTrackModeToString(audioTrackMode) << "\","
         << "\"audio_track_count\":" << audioTrackCount << ","
         << "\"audio_track_names\":[";
@@ -189,8 +196,9 @@ bool RecorderEngine::start(const AppConfig& cfg) {
 
     m_audioInitialized = false;
     m_audioPipelines.clear();
+    m_availableMics = AudioCapture::enumerateCaptureDevices();
     if (m_cfg.captureAudio || m_cfg.captureMic) {
-        if (m_audioCap.init(m_cfg.captureAudio, m_cfg.captureMic, m_cfg.systemVolumePct, m_cfg.micVolumePct, m_cfg.micNoiseGateDb)) {
+        if (m_audioCap.init(m_cfg.captureAudio, m_cfg.captureMic, m_cfg.micDevice, m_cfg.systemVolumePct, m_cfg.micVolumePct, m_cfg.micNoiseGateDb)) {
             const bool hasSys = m_audioCap.hasSystem();
             const bool hasMic = m_audioCap.hasMic();
 
@@ -615,6 +623,8 @@ EngineStatus RecorderEngine::status() const {
     st.audioActive = m_audioInitialized;
     st.micActive = m_audioCap.hasMic();
     st.micMuted = m_audioCap.isMicMuted();
+    st.micDeviceName = m_audioCap.micDeviceName();
+    st.availableMics = m_availableMics;
     st.audioTrackMode = m_cfg.audioTrackMode;
     st.audioTrackCount = static_cast<uint32_t>(m_audioPipelines.size());
     st.audioTrackNames.reserve(m_audioPipelines.size());

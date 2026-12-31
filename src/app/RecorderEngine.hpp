@@ -45,6 +45,8 @@ struct EngineStatus {
     bool audioActive = false;
     bool micActive = false;
     bool micMuted = false;
+    std::string micDeviceName;
+    std::vector<std::string> availableMics;
     AudioTrackMode audioTrackMode = AudioTrackMode::Separate;
     uint32_t audioTrackCount = 0;
     std::vector<std::string> audioTrackNames;
@@ -133,6 +135,7 @@ private:
     std::thread m_saveThread;
     std::mutex m_saveMutex;
     bool m_audioInitialized = false;
+    std::vector<std::string> m_availableMics;
 };
 
 } // namespace zephyrcap

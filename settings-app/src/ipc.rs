@@ -52,6 +52,10 @@ pub struct DaemonStatus {
     #[serde(default)]
     pub mic_muted: bool,
     #[serde(default)]
+    pub mic_device_name: String,
+    #[serde(default)]
+    pub available_mics: Vec<String>,
+    #[serde(default)]
     pub audio_track_mode: String,
     #[serde(default)]
     pub audio_track_count: u32,

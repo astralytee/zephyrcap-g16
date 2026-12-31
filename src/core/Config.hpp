@@ -60,6 +60,7 @@ struct AppConfig {
     // Audio
     bool captureAudio = true;
     bool captureMic = true;
+    std::string micDevice = "Microphone Array"; // "default" or device friendly name / substring
     AudioTrackMode audioTrackMode = AudioTrackMode::Separate;
     uint32_t audioBitrateKbps = 192;   // 128, 192, 256, 320
     uint32_t systemVolumePct = 100;    // 0..200

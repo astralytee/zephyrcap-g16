@@ -207,6 +207,7 @@ AppConfig AppConfig::parseIni(const std::string& content, AppConfig cfg) {
         else if (key == "filename_prefix" && !val.empty()) cfg.filenamePrefix = sanitizePrefix(val);
         else if (key == "capture_audio") cfg.captureAudio = parseBool(val, cfg.captureAudio);
         else if (key == "capture_mic") cfg.captureMic = parseBool(val, cfg.captureMic);
+        else if (key == "mic_device") cfg.micDevice = val.empty() ? "default" : val;
         else if (key == "audio_track_mode") cfg.audioTrackMode = audioTrackModeFromString(val, cfg.audioTrackMode);
         else if (key == "audio_kbps") {
             uint32_t ak = parseU32(val, cfg.audioBitrateKbps, 96, 320);
@@ -264,6 +265,7 @@ std::string AppConfig::serializeIni() const {
         << "\n[audio]\n"
         << "capture_audio=" << (captureAudio ? "true" : "false") << "\n"
         << "capture_mic=" << (captureMic ? "true" : "false") << "\n"
+        << "mic_device=" << (micDevice.empty() ? "default" : micDevice) << "\n"
         << "audio_track_mode=" << audioTrackModeToString(audioTrackMode) << "\n"
         << "audio_kbps=" << audioBitrateKbps << "\n"
         << "system_volume=" << systemVolumePct << "\n"
@@ -317,6 +319,7 @@ bool AppConfig::videoPipelineDiffersFrom(const AppConfig& o) const {
            gopSeconds != o.gopSeconds ||
            captureAudio != o.captureAudio ||
            captureMic != o.captureMic ||
+           micDevice != o.micDevice ||
            audioTrackMode != o.audioTrackMode ||
            audioBitrateKbps != o.audioBitrateKbps ||
            allowSwFallback != o.allowSwFallback;

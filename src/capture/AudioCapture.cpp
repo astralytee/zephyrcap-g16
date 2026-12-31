@@ -2,8 +2,10 @@
 #include "core/Logger.hpp"
 
 #include <ksmedia.h>
+#include <propsys.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -50,7 +52,66 @@ float readSampleAsFloat(const uint8_t* ptr, uint32_t bits, bool isFloat) {
     return 0.0f;
 }
 
+constexpr PROPERTYKEY kPkeyDeviceFriendlyName = {
+    { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } },
+    14
+};
+
+std::string wideToUtf8(const wchar_t* w) {
+    if (!w || !*w) return {};
+    int len = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    if (len <= 1) return {};
+    std::string out(static_cast<size_t>(len - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, out.data(), len - 1, nullptr, nullptr);
+    return out;
+}
+
+std::string toLowerCopy(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return s;
+}
+
+std::string getDeviceFriendlyName(IMMDevice* device) {
+    if (!device) return {};
+    ComPtr<IPropertyStore> props;
+    if (FAILED(device->OpenPropertyStore(STGM_READ, &props)) || !props) return {};
+    PROPVARIANT pv;
+    PropVariantInit(&pv);
+    std::string name;
+    if (SUCCEEDED(props->GetValue(kPkeyDeviceFriendlyName, &pv))) {
+        if (pv.vt == VT_LPWSTR && pv.pwszVal) {
+            name = wideToUtf8(pv.pwszVal);
+        }
+        PropVariantClear(&pv);
+    }
+    return name;
+}
+
 } // namespace
+
+std::vector<std::string> AudioCapture::enumerateCaptureDevices() {
+    std::vector<std::string> names;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator))) || !enumerator) {
+        return names;
+    }
+    ComPtr<IMMDeviceCollection> col;
+    if (FAILED(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &col)) || !col) {
+        return names;
+    }
+    UINT count = 0;
+    if (FAILED(col->GetCount(&count))) return names;
+    for (UINT i = 0; i < count; ++i) {
+        ComPtr<IMMDevice> dev;
+        if (SUCCEEDED(col->Item(i, &dev)) && dev) {
+            std::string n = getDeviceFriendlyName(dev.Get());
+            if (!n.empty()) names.push_back(std::move(n));
+        }
+    }
+    return names;
+}
 
 AudioCapture::~AudioCapture() {
     shutdown();
@@ -68,16 +129,53 @@ void AudioCapture::setVolumes(uint32_t sysVolPct, uint32_t micVolPct, int32_t mi
 }
 
 bool AudioCapture::initEndpoint(bool isLoopback,
+                                const std::string& preferredName,
                                 ComPtr<IAudioClient>& client,
                                 ComPtr<IAudioCaptureClient>& capture,
-                                StreamInfo& info) {
+                                StreamInfo& info,
+                                std::string* outFriendlyName) {
     ComPtr<IMMDeviceEnumerator> enumerator;
     HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
     if (FAILED(hr)) return false;
 
     ComPtr<IMMDevice> device;
-    hr = enumerator->GetDefaultAudioEndpoint(isLoopback ? eRender : eCapture, eConsole, &device);
-    if (FAILED(hr) || !device) return false;
+    std::string prefLow = toLowerCopy(preferredName);
+    if (!isLoopback && !prefLow.empty() && prefLow != "default" && prefLow != "auto") {
+        ComPtr<IMMDeviceCollection> col;
+        if (SUCCEEDED(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &col)) && col) {
+            UINT count = 0;
+            col->GetCount(&count);
+            ComPtr<IMMDevice> substringMatch;
+            for (UINT i = 0; i < count; ++i) {
+                ComPtr<IMMDevice> cand;
+                if (FAILED(col->Item(i, &cand)) || !cand) continue;
+                std::string candName = getDeviceFriendlyName(cand.Get());
+                std::string candLow = toLowerCopy(candName);
+                if (candLow == prefLow) {
+                    device = cand;
+                    break;
+                }
+                if (!substringMatch && candLow.find(prefLow) != std::string::npos) {
+                    substringMatch = cand;
+                }
+            }
+            if (!device && substringMatch) {
+                device = substringMatch;
+            }
+            if (!device) {
+                Logger::warn("Preferred microphone '" + preferredName + "' not found; falling back to Windows default microphone.");
+            }
+        }
+    }
+
+    if (!device) {
+        hr = enumerator->GetDefaultAudioEndpoint(isLoopback ? eRender : eCapture, eConsole, &device);
+        if (FAILED(hr) || !device) return false;
+    }
+
+    if (outFriendlyName) {
+        *outFriendlyName = getDeviceFriendlyName(device.Get());
+    }
 
     hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(client.GetAddressOf()));
     if (FAILED(hr) || !client) return false;
@@ -109,18 +207,21 @@ bool AudioCapture::initEndpoint(bool isLoopback,
     return true;
 }
 
-bool AudioCapture::init(bool captureSystem, bool captureMic, uint32_t sysVolPct, uint32_t micVolPct, int32_t micNoiseGateDb) {
+bool AudioCapture::init(bool captureSystem, bool captureMic,
+                        const std::string& micDevicePref,
+                        uint32_t sysVolPct, uint32_t micVolPct, int32_t micNoiseGateDb) {
     shutdown();
     setVolumes(sysVolPct, micVolPct, micNoiseGateDb);
 
     if (captureSystem) {
-        if (!initEndpoint(true, m_sysClient, m_sysCapture, m_sysInfo)) {
+        if (!initEndpoint(true, "", m_sysClient, m_sysCapture, m_sysInfo)) {
             Logger::warn("WASAPI system loopback unavailable.");
         }
     }
 
     if (captureMic) {
-        if (!initEndpoint(false, m_micClient, m_micCapture, m_micInfo)) {
+        if (!initEndpoint(false, micDevicePref, m_micClient, m_micCapture, m_micInfo, &m_micDeviceName)) {
+            m_micDeviceName.clear();
             Logger::warn("WASAPI microphone unavailable; continuing without microphone.");
         }
     }
@@ -133,11 +234,12 @@ bool AudioCapture::init(bool captureSystem, bool captureMic, uint32_t sysVolPct,
     uint32_t rawRate = m_sysClient ? m_sysInfo.sampleRate : m_micInfo.sampleRate;
     m_sampleRate = (rawRate == 44100u) ? 44100u : 48000u;
 
-    char msg[192];
-    std::snprintf(msg, sizeof(msg), "WASAPI AudioCapture initialized: %u Hz (sys=%s/%u ch, mic=%s/%u ch)",
+    char msg[256];
+    std::snprintf(msg, sizeof(msg), "WASAPI AudioCapture initialized: %u Hz (sys=%s/%u ch, mic=%s/%u ch [%s])",
                   m_sampleRate,
                   m_sysClient ? "active" : "off", m_sysClient ? m_sysInfo.channels : 0u,
-                  m_micClient ? "active" : "off", m_micClient ? m_micInfo.channels : 0u);
+                  m_micClient ? "active" : "off", m_micClient ? m_micInfo.channels : 0u,
+                  m_micDeviceName.empty() ? "none" : m_micDeviceName.c_str());
     Logger::info(msg);
     return true;
 }
@@ -164,6 +266,7 @@ void AudioCapture::shutdown() {
     m_sysClient.Reset();
     m_micCapture.Reset();
     m_micClient.Reset();
+    m_micDeviceName.clear();
     m_sysQueue.clear();
     m_micQueue.clear();
     m_sysBlock.clear();

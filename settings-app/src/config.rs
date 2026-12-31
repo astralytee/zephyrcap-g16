@@ -145,6 +145,7 @@ pub struct AppConfig {
     // Audio
     pub capture_audio: bool,
     pub capture_mic: bool,
+    pub mic_device: String,
     pub audio_track_mode: AudioTrackMode,
     pub audio_kbps: u32,
     pub system_volume: u32,
@@ -192,6 +193,7 @@ impl Default for AppConfig {
 
             capture_audio: true,
             capture_mic: true,
+            mic_device: "Microphone Array".to_string(),
             audio_track_mode: AudioTrackMode::Separate,
             audio_kbps: 192,
             system_volume: 100,
@@ -384,6 +386,13 @@ impl AppConfig {
                 "filename_prefix" if !val.is_empty() => cfg.filename_prefix = val.to_string(),
                 "capture_audio" => cfg.capture_audio = parse_bool(val, cfg.capture_audio),
                 "capture_mic" => cfg.capture_mic = parse_bool(val, cfg.capture_mic),
+                "mic_device" => {
+                    cfg.mic_device = if val.is_empty() {
+                        "default".to_string()
+                    } else {
+                        val.to_string()
+                    };
+                }
                 "audio_track_mode" => cfg.audio_track_mode = AudioTrackMode::from_str(val),
                 "audio_kbps" => {
                     if let Ok(n) = val.parse::<u32>() {
@@ -451,6 +460,7 @@ impl AppConfig {
              [audio]\n\
              capture_audio={}\n\
              capture_mic={}\n\
+             mic_device={}\n\
              audio_track_mode={}\n\
              audio_kbps={}\n\
              system_volume={}\n\
@@ -487,6 +497,7 @@ impl AppConfig {
             self.filename_prefix,
             self.capture_audio,
             self.capture_mic,
+            if self.mic_device.is_empty() { "default" } else { self.mic_device.as_str() },
             self.audio_track_mode.as_str(),
             self.audio_kbps,
             self.system_volume,
@@ -535,6 +546,8 @@ mod tests {
     fn ini_roundtrip_20min_240fps() {
         let mut cfg = AppConfig::default();
         assert_eq!(cfg.audio_track_mode, AudioTrackMode::Separate);
+        assert_eq!(cfg.mic_device, "Microphone Array");
+        cfg.mic_device = "Microphone Array (Realtek(R) Audio)".to_string();
         cfg.resolution_mode = ResolutionMode::Custom;
         cfg.width = 2560;
         cfg.height = 1280;

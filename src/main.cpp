@@ -170,8 +170,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                     st.desktopWidth, st.desktopHeight, st.monitorRefreshHz,
                     st.targetWidth, st.targetHeight, st.targetFps, st.videoBitrateKbps);
         std::printf("Cores:   %s\n", st.coreSummary.c_str());
-        std::printf("Audio:   mode=%s, activeTracks=%u [",
-                    audioTrackModeToString(st.audioTrackMode).c_str(), st.audioTrackCount);
+        std::printf("Audio:   mode=%s, mic=\"%s\", activeTracks=%u [",
+                    audioTrackModeToString(st.audioTrackMode).c_str(),
+                    st.micDeviceName.empty() ? "none" : st.micDeviceName.c_str(),
+                    st.audioTrackCount);
         for (size_t i = 0; i < st.audioTrackNames.size(); ++i) {
             if (i > 0) std::printf(", ");
             std::printf("%s", st.audioTrackNames[i].c_str());
