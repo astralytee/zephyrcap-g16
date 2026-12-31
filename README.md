@@ -78,7 +78,7 @@ Requires **Visual Studio 2022** (or Build Tools + Windows 11 SDK), **CMake 3.21+
 
 ```powershell
 # 1. Build C++20 Recorder Daemon + run unit tests
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake -S . -B build -A x64
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 
