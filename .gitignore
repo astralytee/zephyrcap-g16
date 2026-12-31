@@ -1,0 +1,8 @@
+build/
+settings-app/target/
+*.ini
+*.log
+*.mp4
+*.tmp
+.vs/
+out/

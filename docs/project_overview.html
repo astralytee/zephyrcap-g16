@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ZephyrCap G16 — Project Overview &amp; Technical Specification</title>
+<style>
+  @page {
+    size: A4;
+    margin: 11mm 12mm 12mm 12mm;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+    color: #111827;
+    background: #ffffff;
+    margin: 0;
+    padding: 0;
+    font-size: 9pt;
+    line-height: 1.4;
+  }
+  .hero {
+    background: linear-gradient(135deg, #0b0f19 0%, #171e30 62%, #3b0d1b 100%);
+    color: #f8fafc;
+    border-radius: 10px;
+    padding: 16px 20px;
+    margin-bottom: 12px;
+    border-left: 5px solid #ef4444;
+  }
+  .hero-badge {
+    display: inline-block;
+    background: rgba(239, 68, 68, 0.18);
+    border: 1px solid rgba(239, 68, 68, 0.55);
+    color: #fca5a5;
+    font-size: 7.8pt;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 3px 9px;
+    border-radius: 999px;
+    margin-bottom: 8px;
+  }
+  .hero h1 {
+    margin: 0 0 6px 0;
+    font-size: 20pt;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+  }
+  .hero p {
+    margin: 0;
+    color: #cbd5e1;
+    font-size: 9.8pt;
+  }
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 12px;
+    font-size: 8.4pt;
+    color: #94a3b8;
+  }
+  .meta-pill {
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.14);
+    padding: 3px 9px;
+    border-radius: 6px;
+    color: #e2e8f0;
+  }
+  h2 {
+    font-size: 12.5pt;
+    color: #0f172a;
+    border-bottom: 2px solid #e2e8f0;
+    padding-bottom: 4px;
+    margin: 16px 0 8px 0;
+    page-break-after: avoid;
+  }
+  h2 span.num {
+    color: #dc2626;
+    margin-right: 6px;
+  }
+  h3 {
+    font-size: 10.2pt;
+    color: #1e293b;
+    margin: 10px 0 4px 0;
+    page-break-after: avoid;
+  }
+  p { margin: 0 0 8px 0; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 6px 0 10px 0;
+    font-size: 8.2pt;
+    page-break-inside: avoid;
+  }
+  th {
+    background: #0f172a;
+    color: #f8fafc;
+    text-align: left;
+    padding: 5px 7px;
+    font-weight: 600;
+  }
+  td {
+    padding: 4.5px 7px;
+    border-bottom: 1px solid #e2e8f0;
+    vertical-align: top;
+  }
+  tr:nth-child(even) td {
+    background: #f8fafc;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin: 8px 0 12px 0;
+    page-break-inside: avoid;
+  }
+  .card {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 11px 13px;
+    page-break-inside: avoid;
+  }
+  .card h3 {
+    margin-top: 0;
+    color: #0f172a;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 4px;
+    margin-bottom: 6px;
+  }
+  .card ul {
+    margin: 0;
+    padding-left: 16px;
+  }
+  .card li {
+    margin-bottom: 4px;
+    font-size: 8.9pt;
+  }
+  .callout {
+    background: #fef2f2;
+    border-left: 4px solid #dc2626;
+    border-radius: 0 6px 6px 0;
+    padding: 9px 12px;
+    margin: 8px 0 12px 0;
+    font-size: 8.9pt;
+    page-break-inside: avoid;
+  }
+  .callout-blue {
+    background: #eff6ff;
+    border-left: 4px solid #2563eb;
+  }
+  .diagram-box {
+    background: #0b0f19;
+    border-radius: 8px;
+    padding: 12px;
+    margin: 8px 0 12px 0;
+    page-break-inside: avoid;
+  }
+  code {
+    font-family: Consolas, 'Courier New', monospace;
+    background: #f1f5f9;
+    color: #b91c1c;
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-size: 8.4pt;
+  }
+  .badge-pass {
+    display: inline-block;
+    background: #dcfce7;
+    color: #166534;
+    font-weight: 700;
+    font-size: 7.8pt;
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+  .page-break {
+    page-break-before: always;
+  }
+  .footer-note {
+    margin-top: 14px;
+    padding-top: 8px;
+    border-top: 1px solid #cbd5e1;
+    font-size: 8.2pt;
+    color: #475569;
+    display: flex;
+    justify-content: space-between;
+  }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="hero-badge">Hardware-Tuned ShadowPlay Replacement • ASUS ROG Zephyrus G16 (GU605CR)</div>
+  <h1>ZephyrCap G16 — Project Overview &amp; Features</h1>
+  <p>Ultra-lightweight 240 FPS zero-copy Blackwell NVENC replay recorder (up to 20-minute RAM ring buffer) paired with a standalone native Rust Settings &amp; Live Telemetry GUI.</p>
+  <div class="meta-row">
+    <span class="meta-pill">Daemon: ZephyrCap.exe (C++20 • 513 KB)</span>
+    <span class="meta-pill">Settings GUI: ZephyrCapSettings.exe (Rust • 3.89 MB)</span>
+    <span class="meta-pill">Repo: github.com/astralytee/zephyrcap-g16</span>
+    <span class="meta-pill">Release: v1.0.0</span>
+  </div>
+</div>
+
+<h2><span class="num">1.</span>Executive Summary &amp; Evolution from ZenCap</h2>
+<p>Building on the zero-bloat philosophy of <code>zencap-ux434fl</code> (which targeted a 15W Intel UHD 620 ZenBook at 720p40/60), <strong>ZephyrCap G16</strong> is purpose-built for the far more capable <strong>ASUS ROG Zephyrus G16 (2025, GU605CR)</strong>. It removes OBS and NVIDIA App overlay overhead completely—delivering up to <strong>Source Quality 2560×1600 @ 240 FPS</strong> (plus an explicit <strong>2560×1280 @ 240 FPS</strong> preset), a <strong>zero-copy 20-minute rolling RAM buffer</strong>, hardware <strong>HEVC / AV1 / H.264</strong> encoding, and a separate native <strong>Rust</strong> control app.</p>
+
+<div class="callout callout-blue">
+  <strong>Native Display Finding:</strong> Direct hardware probing of this Zephyrus G16 confirmed its Samsung ROG Nebula OLED panel (<code>SDC41A3</code>) runs at a true native resolution of <strong>2560×1600 @ 240 Hz (16:10, HDR 616 nits, G-SYNC)</strong>. ZephyrCap G16's <strong>Source</strong> mode captures <code>2560×1600</code> 1:1 with zero scaling, while a dedicated <strong>2560×1280 @ 240 FPS</strong> preset is built into both the daemon and Rust GUI.
+</div>
+
+<h2><span class="num">2.</span>Deep Hardware Profile — ASUS ROG Zephyrus G16 (GU605CR)</h2>
+<table>
+  <thead>
+    <tr>
+      <th style="width:20%;">Component</th>
+      <th style="width:36%;">Measured Host Hardware</th>
+      <th style="width:44%;">ZephyrCap G16 Optimization</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>CPU (Arrow Lake-H)</strong></td>
+      <td>Intel Core Ultra 9 285H (16C / 16T, no HT)<br>6 P-cores + 8 E-cores + 2 LPE-cores</td>
+      <td>Dynamic <code>EfficiencyClass</code> isolation: <strong>6 P-cores (<code>0x3C03</code>: 0,1,10–13)</strong> left 100% free for games; capture/encode/audio pinned to <strong>E-cores (<code>0x03FC</code>)</strong>; MP4 flush/IPC/Tray on <strong>LPE-cores (<code>0xC000</code>)</strong> with EcoQoS.</td>
+    </tr>
+    <tr>
+      <td><strong>Discrete GPU</strong></td>
+      <td>NVIDIA GeForce RTX 5070 Ti Laptop GPU<br>Blackwell GB205 • 12 GB GDDR7 • Driver 610.47<br>1× 9th-Gen NVENC • 80–125 W Dynamic Boost</td>
+      <td>100% zero-copy D3D11 → Async Hardware MFT (<strong>HEVC, AV1, H.264</strong>). Handles 983 Mpx/s (<code>2560×1600 @ 240 FPS</code>) on fixed-function ASIC with negligible 3D SM impact.</td>
+    </tr>
+    <tr>
+      <td><strong>Integrated GPU &amp; MUX</strong></td>
+      <td>Intel Arc 140T (16 GB shared, QSV)<br>MUX Switch + NVIDIA Advanced Optimus</td>
+      <td>Auto-binds to whichever GPU owns <code>MONITORINFOF_PRIMARY</code> (dGPU Direct MUX or iGPU Optimus) and auto-recovers seamlessly on <code>DXGI_ERROR_ACCESS_LOST</code>.</td>
+    </tr>
+    <tr>
+      <td><strong>Display</strong></td>
+      <td>16" Samsung OLED (<code>SDC41A3</code>)<br>2560×1600 @ 240 Hz • G-SYNC • HDR</td>
+      <td>HDR-aware <code>IDXGIOutput5::DuplicateOutput1</code> (BGRA8 + FP16 HDR + 10-bit) with fixed-function BT.709 color conversion into a 12-slot NV12 GPU pool (50 ms @ 240 FPS).</td>
+    </tr>
+    <tr>
+      <td><strong>Memory (RAM)</strong></td>
+      <td>32 GB SK Hynix LPDDR5X-7467 (8×4 GB)</td>
+      <td>Rolling RAM buffer up to <strong>20 min (1,200 s)</strong> using immutable <code>shared_ptr</code> packet handles: saving a 5 GB clip causes <strong>0 MB extra RAM spike</strong> and zero SSD writes during play.</td>
+    </tr>
+    <tr>
+      <td><strong>Storage</strong></td>
+      <td>1 TB Micron PCIe 4.0 NVMe (~62–65 GB free)</td>
+      <td>Built-in <strong>Free-Disk-Space Preflight Guard</strong> (configurable min free GB) prevents disk-full errors when flushing large 20-minute replays.</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2><span class="num">3.</span>End-to-End Zero-Copy Pipeline Architecture</h2>
+<div class="diagram-box">
+  <svg viewBox="0 0 760 155" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+      </marker>
+    </defs>
+    <!-- Row 1: Video Zero-Copy VRAM -->
+    <rect x="8" y="14" width="132" height="54" rx="6" fill="#1e293b" stroke="#38bdf8" stroke-width="1.3"/>
+    <text x="74" y="34" fill="#f8fafc" font-size="9.5" font-weight="700" text-anchor="middle">DXGI Duplication</text>
+    <text x="74" y="48" fill="#94a3b8" font-size="7.8" text-anchor="middle">DuplicateOutput1 (HDR/SDR)</text>
+    <text x="74" y="60" fill="#38bdf8" font-size="7.4" text-anchor="middle">2560×1600 @ 240Hz</text>
+
+    <line x1="140" y1="41" x2="162" y2="41" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arr)"/>
+
+    <rect x="165" y="14" width="142" height="54" rx="6" fill="#1e293b" stroke="#38bdf8" stroke-width="1.3"/>
+    <text x="236" y="34" fill="#f8fafc" font-size="9.5" font-weight="700" text-anchor="middle">D3D11 VideoProcessor</text>
+    <text x="236" y="48" fill="#94a3b8" font-size="7.8" text-anchor="middle">1:1 Source CSC or GPU Scale</text>
+    <text x="236" y="60" fill="#38bdf8" font-size="7.4" text-anchor="middle">12-Slot NV12 Pool (GDDR7)</text>
+
+    <line x1="307" y1="41" x2="329" y2="41" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arr)"/>
+
+    <rect x="332" y="14" width="146" height="54" rx="6" fill="#1e293b" stroke="#10b981" stroke-width="1.5"/>
+    <text x="405" y="34" fill="#f8fafc" font-size="9.5" font-weight="700" text-anchor="middle">9th-Gen NVENC MFT</text>
+    <text x="405" y="48" fill="#94a3b8" font-size="7.8" text-anchor="middle">HEVC / AV1 / H.264 Async</text>
+    <text x="405" y="60" fill="#34d399" font-size="7.4" text-anchor="middle">IMFDXGIDeviceManager 0-Copy</text>
+
+    <line x1="478" y1="41" x2="500" y2="41" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arr)"/>
+
+    <rect x="503" y="14" width="124" height="54" rx="6" fill="#1e293b" stroke="#f59e0b" stroke-width="1.4"/>
+    <text x="565" y="34" fill="#f8fafc" font-size="9.5" font-weight="700" text-anchor="middle">RAM Ring Buffer</text>
+    <text x="565" y="48" fill="#94a3b8" font-size="7.8" text-anchor="middle">Up to 20 Min (1,200s)</text>
+    <text x="565" y="60" fill="#fbbf24" font-size="7.4" text-anchor="middle">shared_ptr Zero-Spike</text>
+
+    <line x1="627" y1="41" x2="647" y2="41" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arr)"/>
+
+    <rect x="650" y="14" width="102" height="54" rx="6" fill="#311022" stroke="#ef4444" stroke-width="1.4"/>
+    <text x="701" y="34" fill="#f8fafc" font-size="9.5" font-weight="700" text-anchor="middle">MP4 Muxer</text>
+    <text x="701" y="48" fill="#fca5a5" font-size="7.8" text-anchor="middle">Pass-Through Sink</text>
+    <text x="701" y="60" fill="#f87171" font-size="7.4" text-anchor="middle">LPE Cores + EcoQoS</text>
+
+    <!-- Row 2: Audio & Rust Settings IPC -->
+    <rect x="165" y="92" width="142" height="48" rx="6" fill="#1e293b" stroke="#a855f7" stroke-width="1.3"/>
+    <text x="236" y="111" fill="#f8fafc" font-size="9" font-weight="700" text-anchor="middle">WASAPI Dual Audio</text>
+    <text x="236" y="124" fill="#d8b4fe" font-size="7.6" text-anchor="middle">Loopback + Mic + Noise Gate</text>
+
+    <line x1="307" y1="116" x2="329" y2="116" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#arr)"/>
+
+    <rect x="332" y="92" width="146" height="48" rx="6" fill="#1e293b" stroke="#a855f7" stroke-width="1.3"/>
+    <text x="405" y="111" fill="#f8fafc" font-size="9" font-weight="700" text-anchor="middle">AAC MFT (192 kbps)</text>
+    <text x="405" y="124" fill="#d8b4fe" font-size="7.6" text-anchor="middle">48 kHz Stereo • E-Cores</text>
+
+    <path d="M 478 116 L 565 116 L 565 70" fill="none" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#arr)"/>
+
+    <rect x="595" y="92" width="157" height="48" rx="6" fill="#172554" stroke="#60a5fa" stroke-width="1.3"/>
+    <text x="673" y="111" fill="#f8fafc" font-size="9" font-weight="700" text-anchor="middle">ZephyrCapSettings.exe (Rust)</text>
+    <text x="673" y="124" fill="#93c5fd" font-size="7.6" text-anchor="middle">Named Pipe IPC • Live Reload</text>
+  </svg>
+</div>
+
+<h2><span class="num">4.</span>Feature Overview — Dual-App Architecture</h2>
+<div class="grid-2">
+  <div class="card">
+    <h3>ZephyrCap.exe (C++20 Headless Daemon • 513 KB)</h3>
+    <ul>
+      <li><strong>Zero-Bloat Portable Binary:</strong> Static CRT (<code>/MT</code>), zero FFmpeg/Electron/Qt, runs silently in the system tray with zero preview window.</li>
+      <li><strong>Up to Source 2560×1600 &amp; 2560×1280 @ 240 FPS:</strong> Exact rational high-res waitable timer (<code>CREATE_WAITABLE_TIMER_HIGH_RESOLUTION</code>, no <code>timeBeginPeriod(1)</code>).</li>
+      <li><strong>Multi-Codec 9th-Gen NVENC:</strong> Hardware <strong>HEVC (default)</strong>, <strong>AV1 (Blackwell)</strong>, and <strong>H.264</strong> with Peak-Constrained VBR, CBR, or Quality mode and P1–P6 speed presets.</li>
+      <li><strong>20-Minute Rolling RAM Buffer + Manual Recording:</strong> Instant replay save (<code>Alt+F10</code>) plus unlimited-length direct-to-MP4 manual recording (<code>Ctrl+Alt+F8</code>).</li>
+      <li><strong>Dual WASAPI Audio Mixer:</strong> Captures game/Discord loopback + microphone with independent 0–200% gains, RMS mic noise gate, and live mute hotkey.</li>
+      <li><strong>Laptop-Aware Protections:</strong> Arrow Lake E-core isolation, MUX/Advanced Optimus auto-recovery, optional Auto-Pause on Battery, free-disk-space preflight guard, and Windows Startup toggle.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>ZephyrCapSettings.exe (Native Rust GUI • 3.89 MB)</h3>
+    <ul>
+      <li><strong>Live Telemetry Dashboard:</strong> Polls <code>\\.\pipe\ZephyrCapControl</code> every 600 ms — shows GPU/MUX mode, active encoder, Zero-Copy badge, live replay fill bar, RAM usage, dropped frames, and free disk space.</li>
+      <li><strong>Quick Controls:</strong> One-click Save Replay, Pause/Resume, Start/Stop Daemon, and Open Clips Folder.</li>
+      <li><strong>One-Click Zephyrus G16 Profiles:</strong> Source 240fps Competitive (5m), Source 240fps Archive (20m), 2560×1280 @ 240fps (10m), 1080p @ 120fps Lightweight (20m), and Battery Saver 720p60.</li>
+      <li><strong>Interactive Press-to-Bind Hotkeys:</strong> Click any action to record a new key combination with automatic duplicate-binding conflict detection.</li>
+      <li><strong>Live RAM &amp; Clip Size Calculator:</strong> Real-time estimate against your 32 GB LPDDR5X with an Auto-Fit RAM Ceiling warning if the cap is below the selected length.</li>
+      <li><strong>Instant Live Reload:</strong> Atomically saves <code>zephyrcap.ini</code> and sends <code>RELOAD</code> over Named Pipe — audio/buffer changes apply without interrupting capture.</li>
+    </ul>
+  </div>
+</div>
+
+<h2><span class="num">5.</span>Live Hardware Verification Results (This Laptop)</h2>
+<table>
+  <thead>
+    <tr>
+      <th>Verification Suite</th>
+      <th>Hardware Encoder / Target</th>
+      <th>Measured Result</th>
+      <th>Verdict</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>C++ Core Unit Tests (CTest)</strong></td>
+      <td>Config INI, Hotkeys, Arrow Lake <code>0x3C03/0x03FC/0xC000</code>, Rational 240fps, H.264/HEVC/AV1 Parser, Zero-Copy ReplayBuffer</td>
+      <td>6 / 6 passed in 0.09 s (0 compiler warnings)</td>
+      <td><span class="badge-pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>Rust Settings Unit Tests</strong></td>
+      <td>20-min INI round-trip, RAM estimator, hotkey formatter &amp; conflict detector</td>
+      <td>4 / 4 passed in 0.00 s (0 compiler warnings)</td>
+      <td><span class="badge-pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>Live Test A: Source HEVC 240fps</strong></td>
+      <td>RTX 5070 Ti • <code>NVIDIA HEVC Encoder MFT</code> • Zero-Copy D3D11</td>
+      <td><code>2560×1600</code> MP4 verified (300/300 decoded frames + 48 kHz AAC)</td>
+      <td><span class="badge-pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>Live Test B: 2560×1280 HEVC 240fps</strong></td>
+      <td>RTX 5070 Ti • GPU VideoProcessor Scale → <code>NVIDIA HEVC Encoder MFT</code></td>
+      <td><code>2560×1280</code> MP4 verified (300/300 decoded frames + 48 kHz AAC)</td>
+      <td><span class="badge-pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>Live Test C: 1080p120 H.264</strong></td>
+      <td>RTX 5070 Ti • <code>NVIDIA H.264 Encoder MFT</code> • Zero-Copy D3D11</td>
+      <td><code>1920×1080</code> MP4 verified (316 encoded / 5 dropped + AAC)</td>
+      <td><span class="badge-pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>Live Test D: Source AV1 240fps</strong></td>
+      <td>RTX 5070 Ti • <code>NVIDIA AV1 Encoder MFT</code> (Blackwell 9th-Gen)</td>
+      <td><code>2560×1600</code> MP4 verified (607 encoded @ ~216 FPS even in idle P8 + AAC)</td>
+      <td><span class="badge-pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>Live Test E: Named Pipe IPC</strong></td>
+      <td><code>\\.\pipe\ZephyrCapControl</code> (<code>--status</code> &amp; <code>--quit</code>)</td>
+      <td>Live JSON telemetry returned; daemon shut down cleanly</td>
+      <td><span class="badge-pass">PASS</span></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2><span class="num">6.</span>20-Minute Replay Buffer RAM &amp; Hotkey Reference</h2>
+<div class="grid-2">
+  <div>
+    <table>
+      <thead>
+        <tr>
+          <th>Profile</th>
+          <th>Bitrate</th>
+          <th>5 min</th>
+          <th>20 min</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Source 2560×1600 @ 240 (HEVC/AV1)</td><td>40 Mbps</td><td>1.47 GB</td><td>5.89 GB</td></tr>
+        <tr><td>Source 2560×1600 @ 240 (Archive)</td><td>30 Mbps</td><td>1.11 GB</td><td>4.42 GB</td></tr>
+        <tr><td>Custom 2560×1280 @ 240 (HEVC/AV1)</td><td>35 Mbps</td><td>1.29 GB</td><td>5.15 GB</td></tr>
+        <tr><td>1920×1080 @ 120 (H.264/HEVC)</td><td>16 Mbps</td><td>0.59 GB</td><td>2.37 GB</td></tr>
+        <tr><td>Battery Saver 1280×720 @ 60</td><td>5 Mbps</td><td>0.19 GB</td><td>0.76 GB</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div>
+    <table>
+      <thead>
+        <tr>
+          <th>Action</th>
+          <th>Default Keybind</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Save Rolling Replay Buffer</td><td><code>Alt + F10</code></td></tr>
+        <tr><td>Pause / Resume Buffering</td><td><code>Ctrl + Alt + F9</code></td></tr>
+        <tr><td>Start / Stop Manual Recording</td><td><code>Ctrl + Alt + F8</code></td></tr>
+        <tr><td>Toggle Microphone Mute</td><td><code>Ctrl + Alt + M</code></td></tr>
+        <tr><td>Open Rust Settings App</td><td><code>Ctrl + Alt + Z</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="footer-note">
+  <span><strong>Repository:</strong> https://github.com/astralytee/zephyrcap-g16</span>
+  <span><strong>Target:</strong> ASUS ROG Zephyrus G16 (GU605CR) • RTX 5070 Ti + Core Ultra 9 285H</span>
+</div>
+
+</body>
+</html>

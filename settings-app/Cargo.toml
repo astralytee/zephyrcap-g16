@@ -1,0 +1,27 @@
+[package]
+name = "zephyrcap-settings"
+version = "1.0.0"
+edition = "2021"
+description = "Standalone Rust Settings & Telemetry GUI for ZephyrCap G16 (ASUS ROG Zephyrus G16 GU605CR)"
+
+[[bin]]
+name = "ZephyrCapSettings"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.31"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
+    "Win32_UI_Shell",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"
