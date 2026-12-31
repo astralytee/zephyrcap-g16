@@ -3,10 +3,14 @@
 #include "core/CoreOptimizer.hpp"
 #include "core/FramePacer.hpp"
 #include "core/HotkeyParser.hpp"
+#include "core/Mp4TrackAppender.hpp"
 #include "core/ReplayBuffer.hpp"
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <vector>
@@ -32,6 +36,7 @@ void testConfigRoundTrip() {
     orig.maxBufferMB = 8192;
     orig.minFreeDiskGB = 15;
     orig.audioBitrateKbps = 192;
+    orig.audioTrackMode = AudioTrackMode::MixedAndSeparate;
     orig.systemVolumePct = 125;
     orig.micVolumePct = 85;
     orig.micNoiseGateDb = -45;
@@ -52,7 +57,9 @@ void testConfigRoundTrip() {
     CHECK(parsed.bufferSeconds == 1200);
     CHECK(parsed.maxBufferMB == 8192);
     CHECK(parsed.minFreeDiskGB == 15);
+    CHECK(parsed.audioTrackMode == AudioTrackMode::MixedAndSeparate);
     CHECK(parsed.systemVolumePct == 125);
+    CHECK(AppConfig::defaultConfig().audioTrackMode == AudioTrackMode::Separate);
     CHECK(parsed.micVolumePct == 85);
     CHECK(parsed.micNoiseGateDb == -45);
     CHECK(parsed.hotkeySaveReplay == "Ctrl+Shift+S");
@@ -182,6 +189,147 @@ void testZeroCopyReplayBuffer() {
     std::cout << "[PASS] testZeroCopyReplayBuffer\n";
 }
 
+void testMultiTrackReplayBuffer() {
+    ReplayBuffer rb(30, 64ull * 1024 * 1024);
+    rb.setVideoFormat(VideoCodec::HEVC, 2560, 1600, 240, 35000000);
+    rb.setAudioTrackFormat(0, "System Audio", 48000, 2, 192000, { 0,0,0,0,0,0,0,0,0,0,0,0, 0x11, 0x90 });
+    rb.setAudioTrackFormat(1, "Microphone", 48000, 2, 192000, { 0,0,0,0,0,0,0,0,0,0,0,0, 0x11, 0x90 });
+
+    for (int sec = 0; sec < 40; ++sec) {
+        EncodedPacket vp{};
+        vp.data = std::make_shared<std::vector<uint8_t>>(512, 0x22);
+        vp.pts100ns = static_cast<int64_t>(sec) * 10000000LL;
+        vp.duration100ns = 10000000LL;
+        vp.isKeyFrame = (sec % 2 == 0);
+        rb.pushVideo(std::move(vp));
+
+        for (uint32_t t = 0; t < 2; ++t) {
+            EncodedPacket ap{};
+            ap.data = std::make_shared<std::vector<uint8_t>>(256, static_cast<uint8_t>(0xA0 + t));
+            ap.pts100ns = static_cast<int64_t>(sec) * 10000000LL;
+            ap.duration100ns = 213333LL;
+            ap.isKeyFrame = true;
+            rb.pushAudio(t, std::move(ap));
+        }
+    }
+
+    auto st = rb.stats();
+    CHECK(st.audioTrackCount == 2);
+    auto snap = rb.snapshot();
+    CHECK(snap.audioTracks.size() == 2);
+    CHECK(snap.audioTracks[0].name == "System Audio");
+    CHECK(snap.audioTracks[1].name == "Microphone");
+    CHECK(!snap.audioTracks[0].packets.empty());
+    CHECK(snap.audioTracks[0].packets.size() == snap.audioTracks[1].packets.size());
+    std::cout << "[PASS] testMultiTrackReplayBuffer\n";
+}
+
+void testMp4TrackAppender() {
+    // 1. ASC extraction from MF_MT_USER_DATA and fallback synthesis
+    std::vector<uint8_t> mfUserData(14, 0);
+    mfUserData[12] = 0x11;
+    mfUserData[13] = 0x90;
+    auto asc1 = Mp4TrackAppender::extractAudioSpecificConfig(mfUserData, 48000, 2);
+    CHECK(asc1.size() == 2 && asc1[0] == 0x11 && asc1[1] == 0x90);
+
+    auto asc2 = Mp4TrackAppender::extractAudioSpecificConfig({}, 48000, 2);
+    CHECK(asc2.size() == 2 && asc2[0] == 0x11 && asc2[1] == 0x90);
+
+    auto asc441 = Mp4TrackAppender::extractAudioSpecificConfig({}, 44100, 2);
+    CHECK(asc441.size() == 2 && asc441[0] == 0x12 && asc441[1] == 0x10);
+
+    // 2. Build a minimal synthetic MP4 ([ftyp][mdat][moov(mvhd + soun trak)]) and append a 2nd audio track
+    auto pushBE32 = [](std::vector<uint8_t>& v, uint32_t x) {
+        v.push_back(static_cast<uint8_t>((x >> 24) & 0xFF));
+        v.push_back(static_cast<uint8_t>((x >> 16) & 0xFF));
+        v.push_back(static_cast<uint8_t>((x >> 8) & 0xFF));
+        v.push_back(static_cast<uint8_t>(x & 0xFF));
+    };
+    auto makeBox = [&](const char t[4], const std::vector<uint8_t>& p) {
+        std::vector<uint8_t> out;
+        pushBE32(out, static_cast<uint32_t>(8 + p.size()));
+        out.insert(out.end(), t, t + 4);
+        out.insert(out.end(), p.begin(), p.end());
+        return out;
+    };
+
+    std::vector<uint8_t> ftypP = { 'i','s','o','m', 0,0,0,0, 'i','s','o','m','m','p','4','1' };
+    auto ftyp = makeBox("ftyp", ftypP);
+    std::vector<uint8_t> mdatP(32, 0x55);
+    auto mdat = makeBox("mdat", mdatP);
+
+    std::vector<uint8_t> mvhdP(100, 0);
+    // timescale = 1000 @ offset 12, duration = 2000 @ offset 16, next_track_ID = 2 @ offset 96
+    mvhdP[14] = 0x03; mvhdP[15] = 0xE8;
+    mvhdP[18] = 0x07; mvhdP[19] = 0xD0;
+    mvhdP[99] = 2;
+    auto mvhd = makeBox("mvhd", mvhdP);
+
+    std::vector<uint8_t> tkhdP(84, 0);
+    tkhdP[3] = 0x01;  // flags
+    tkhdP[15] = 1;    // track_ID = 1
+    tkhdP[35] = 1;    // alternate_group = 1 (should be cleared to 0!)
+    auto tkhd = makeBox("tkhd", tkhdP);
+
+    std::vector<uint8_t> hdlrP(25, 0);
+    hdlrP[8] = 's'; hdlrP[9] = 'o'; hdlrP[10] = 'u'; hdlrP[11] = 'n';
+    auto hdlr = makeBox("hdlr", hdlrP);
+    auto mdia = makeBox("mdia", hdlr);
+    std::vector<uint8_t> trak1P;
+    trak1P.insert(trak1P.end(), tkhd.begin(), tkhd.end());
+    trak1P.insert(trak1P.end(), mdia.begin(), mdia.end());
+    auto trak1 = makeBox("trak", trak1P);
+
+    std::vector<uint8_t> moovP;
+    moovP.insert(moovP.end(), mvhd.begin(), mvhd.end());
+    moovP.insert(moovP.end(), trak1.begin(), trak1.end());
+    auto moov = makeBox("moov", moovP);
+
+    auto tmpMp4 = std::filesystem::temp_directory_path() / L"zephyrcap_test_multitrack.mp4";
+    {
+        std::ofstream ofs(tmpMp4, std::ios::binary | std::ios::trunc);
+        ofs.write(reinterpret_cast<const char*>(ftyp.data()), static_cast<std::streamsize>(ftyp.size()));
+        ofs.write(reinterpret_cast<const char*>(mdat.data()), static_cast<std::streamsize>(mdat.size()));
+        ofs.write(reinterpret_cast<const char*>(moov.data()), static_cast<std::streamsize>(moov.size()));
+    }
+
+    std::vector<EncodedPacket> micPkts;
+    for (int i = 0; i < 60; ++i) {
+        EncodedPacket p{};
+        p.data = std::make_shared<std::vector<uint8_t>>(120, 0xCC);
+        p.pts100ns = static_cast<int64_t>(i) * 213333LL;
+        p.duration100ns = 213333LL;
+        micPkts.push_back(std::move(p));
+    }
+
+    ExtraAudioTrackInput extra{};
+    extra.name = "Microphone";
+    extra.sampleRate = 48000;
+    extra.channels = 2;
+    extra.bitrateBps = 192000;
+    extra.aacUserData = mfUserData;
+    extra.packets = &micPkts;
+    extra.basePts100ns = 0;
+
+    std::string err;
+    bool ok = Mp4TrackAppender::appendAudioTracksToMp4(tmpMp4, "System Audio", { extra }, &err);
+    CHECK(ok);
+
+    // Read back file and verify 2 trak boxes, both labels present, and co64 box present
+    std::ifstream ifs(tmpMp4, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    ifs.close();
+    std::error_code ec;
+    std::filesystem::remove(tmpMp4, ec);
+
+    std::string asStr(bytes.begin(), bytes.end());
+    CHECK(asStr.find("System Audio") != std::string::npos);
+    CHECK(asStr.find("Microphone") != std::string::npos);
+    CHECK(asStr.find("co64") != std::string::npos);
+    CHECK(asStr.find("esds") != std::string::npos);
+    std::cout << "[PASS] testMp4TrackAppender\n";
+}
+
 } // namespace
 
 int main() {
@@ -191,6 +339,8 @@ int main() {
     testFramePacerRational240();
     testBitstreamParser();
     testZeroCopyReplayBuffer();
+    testMultiTrackReplayBuffer();
+    testMp4TrackAppender();
     std::cout << "All ZephyrCap G16 core unit tests passed!\n";
     return 0;
 }

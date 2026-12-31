@@ -1,4 +1,4 @@
-use crate::config::{AppConfig, RateControlMode, ResolutionMode, VideoCodec};
+use crate::config::{AppConfig, AudioTrackMode, RateControlMode, ResolutionMode, VideoCodec};
 use crate::hotkeys;
 use crate::ipc::{self, DaemonStatus};
 use eframe::egui::{self, Color32, RichText, Stroke};
@@ -144,6 +144,15 @@ impl SettingsApp {
                             st.target_width, st.target_height, st.target_fps,
                             st.encoded_video_frames, st.dropped_video_frames
                         ));
+                        if st.audio_active && st.audio_track_count > 0 {
+                            ui.separator();
+                            let names = if st.audio_track_names.is_empty() {
+                                format!("{} track(s)", st.audio_track_count)
+                            } else {
+                                format!("{} tracks ({})", st.audio_track_count, st.audio_track_names.join(" + "))
+                            };
+                            ui.label(RichText::new(format!("Audio: {}", names)).color(Color32::from_rgb(196, 181, 253)));
+                        }
                     });
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
@@ -439,7 +448,68 @@ impl SettingsApp {
     }
 
     fn draw_audio_tab(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Dual-Source WASAPI Audio Mixing");
+        ui.heading("Multi-Track WASAPI Audio Recording");
+        ui.add_space(4.0);
+
+        egui::ComboBox::from_label("MP4 Audio Track Mode")
+            .selected_text(self.cfg.audio_track_mode.label())
+            .width(360.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(
+                    &mut self.cfg.audio_track_mode,
+                    AudioTrackMode::Separate,
+                    AudioTrackMode::Separate.label(),
+                );
+                ui.selectable_value(
+                    &mut self.cfg.audio_track_mode,
+                    AudioTrackMode::MixedAndSeparate,
+                    AudioTrackMode::MixedAndSeparate.label(),
+                );
+                ui.selectable_value(
+                    &mut self.cfg.audio_track_mode,
+                    AudioTrackMode::Single,
+                    AudioTrackMode::Single.label(),
+                );
+            });
+
+        let track_preview: Vec<&str> = match (self.cfg.capture_audio, self.cfg.capture_mic) {
+            (false, false) => vec![],
+            (true, false) => vec!["Track 1: System Audio"],
+            (false, true) => vec!["Track 1: Microphone"],
+            (true, true) => match self.cfg.audio_track_mode {
+                AudioTrackMode::Single => vec!["Track 1: Mixed Audio (System + Mic)"],
+                AudioTrackMode::Separate => vec!["Track 1: System Audio", "Track 2: Microphone"],
+                AudioTrackMode::MixedAndSeparate => vec![
+                    "Track 1: Mixed Audio",
+                    "Track 2: System Audio",
+                    "Track 3: Microphone",
+                ],
+            },
+        };
+
+        egui::Frame::group(ui.style())
+            .fill(Color32::from_rgb(20, 26, 38))
+            .corner_radius(6.0)
+            .inner_margin(8.0)
+            .show(ui, |ui| {
+                if track_preview.is_empty() {
+                    ui.label(RichText::new("MP4 Audio Output: Disabled (video-only)").color(Color32::from_rgb(148, 163, 184)));
+                } else {
+                    ui.label(
+                        RichText::new(format!("MP4 Audio Output: {}", track_preview.join("  •  ")))
+                            .strong()
+                            .color(Color32::from_rgb(196, 181, 253)),
+                    );
+                    let hint = match self.cfg.audio_track_mode {
+                        AudioTrackMode::Separate => "Independent stereo AAC tracks for DaVinci Resolve, Premiere Pro, CapCut, and Audacity.",
+                        AudioTrackMode::MixedAndSeparate => "Track 1 plays both sources in Discord/WMP; Tracks 2 & 3 stay isolated for editing.",
+                        AudioTrackMode::Single => "Single combined stereo AAC track (lowest overhead).",
+                    };
+                    ui.label(RichText::new(hint).small().color(Color32::from_rgb(148, 163, 184)));
+                }
+            });
+
+        ui.add_space(8.0);
         ui.checkbox(&mut self.cfg.capture_audio, "Capture System Audio (Games + Discord Loopback)");
         ui.add_enabled(
             self.cfg.capture_audio,
@@ -461,7 +531,7 @@ impl SettingsApp {
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.label("AAC Bitrate:");
+            ui.label("AAC Bitrate (per track):");
             for &kbps in &[128u32, 192] {
                 if ui.selectable_label(self.cfg.audio_kbps == kbps, format!("{} kbps", kbps)).clicked() {
                     self.cfg.audio_kbps = kbps;

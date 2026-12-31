@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(ZephyrCap VERSION 1.0.0 LANGUAGES CXX)
+project(ZephyrCap VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,7 @@ add_library(zephyrcap_core STATIC
     src/core/CoreOptimizer.cpp
     src/core/BitstreamParser.cpp
     src/core/ReplayBuffer.cpp
+    src/core/Mp4TrackAppender.cpp
 )
 
 target_include_directories(zephyrcap_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

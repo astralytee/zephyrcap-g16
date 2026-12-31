@@ -6,6 +6,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace zephyrcap {
@@ -21,19 +22,24 @@ struct EncodedPacket {
     size_t byteSize() const { return data ? data->size() : 0; }
 };
 
+struct AudioTrackSnapshot {
+    std::string name;
+    std::vector<EncodedPacket> packets;
+    std::vector<uint8_t> aacUserData; // MF_MT_USER_DATA (HEAACWAVEINFO + ASC)
+    uint32_t sampleRate = 48000;
+    uint32_t channels = 2;
+    uint32_t bitrateBps = 192000;
+};
+
 struct ReplaySnapshot {
     std::vector<EncodedPacket> videoPackets;
-    std::vector<EncodedPacket> audioPackets;
+    std::vector<AudioTrackSnapshot> audioTracks;
     std::vector<uint8_t> videoSequenceHeader; // Annex-B VPS+SPS+PPS / SPS+PPS / AV1 SeqHeader
-    std::vector<uint8_t> aacUserData;         // MF_MT_USER_DATA (HEAACWAVEINFO + ASC)
     VideoCodec videoCodec = VideoCodec::HEVC;
     uint32_t videoWidth = 2560;
     uint32_t videoHeight = 1600;
     uint32_t videoFps = 240;
     uint32_t videoBitrateBps = 35000000;
-    uint32_t audioSampleRate = 48000;
-    uint32_t audioChannels = 2;
-    uint32_t audioBitrateBps = 192000;
     int64_t basePts100ns = 0;
     size_t estimatedPayloadBytes = 0;
 };
@@ -41,6 +47,7 @@ struct ReplaySnapshot {
 struct ReplayBufferStats {
     size_t videoPacketCount = 0;
     size_t audioPacketCount = 0;
+    size_t audioTrackCount = 0;
     size_t totalBytes = 0;
     size_t maxBytes = 0;
     double bufferedSeconds = 0.0;
@@ -53,18 +60,29 @@ public:
 
     void configure(uint32_t bufferSeconds, size_t maxBytes);
     void setVideoFormat(VideoCodec codec, uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrateBps);
-    void setAudioFormat(uint32_t sampleRate, uint32_t channels, uint32_t bitrateBps);
     void setVideoSequenceHeader(std::vector<uint8_t> seqHeader);
-    void setAacUserData(std::vector<uint8_t> userData);
+
+    void setAudioTrackFormat(uint32_t trackIndex, std::string name,
+                             uint32_t sampleRate, uint32_t channels, uint32_t bitrateBps,
+                             std::vector<uint8_t> aacUserData);
 
     void pushVideo(EncodedPacket pkt);
-    void pushAudio(EncodedPacket pkt);
+    void pushAudio(uint32_t trackIndex, EncodedPacket pkt);
     void clear();
 
     ReplaySnapshot snapshot() const;
     ReplayBufferStats stats() const;
 
 private:
+    struct AudioTrackState {
+        std::string name;
+        std::deque<EncodedPacket> packets;
+        std::vector<uint8_t> aacUserData;
+        uint32_t sampleRate = 48000;
+        uint32_t channels = 2;
+        uint32_t bitrateBps = 192000;
+    };
+
     void evictLocked();
 
     mutable std::mutex m_mutex;
@@ -75,19 +93,15 @@ private:
     size_t m_currentBytes = 0;
 
     std::deque<EncodedPacket> m_video;
-    std::deque<EncodedPacket> m_audio;
+    std::vector<AudioTrackState> m_audioTracks;
 
     std::vector<uint8_t> m_videoSeqHeader;
-    std::vector<uint8_t> m_aacUserData;
 
     VideoCodec m_codec = VideoCodec::HEVC;
     uint32_t m_width = 2560;
     uint32_t m_height = 1600;
     uint32_t m_fps = 240;
     uint32_t m_videoBitrateBps = 35000000;
-    uint32_t m_audioSampleRate = 48000;
-    uint32_t m_audioChannels = 2;
-    uint32_t m_audioBitrateBps = 192000;
 };
 
 } // namespace zephyrcap

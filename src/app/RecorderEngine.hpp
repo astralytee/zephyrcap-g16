@@ -15,9 +15,11 @@
 #include <atomic>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace zephyrcap {
 
@@ -43,6 +45,9 @@ struct EngineStatus {
     bool audioActive = false;
     bool micActive = false;
     bool micMuted = false;
+    AudioTrackMode audioTrackMode = AudioTrackMode::Separate;
+    uint32_t audioTrackCount = 0;
+    std::vector<std::string> audioTrackNames;
     bool coreOptimizerEnabled = true;
     std::string coreSummary;
     uint64_t encodedVideoFrames = 0;
@@ -106,7 +111,13 @@ private:
     VideoScaler m_scaler;
     VideoEncoder m_videoEnc;
     AudioCapture m_audioCap;
-    AacEncoder m_aac;
+    enum class AudioTrackRole : uint32_t { Mixed = 0, System = 1, Mic = 2 };
+    struct AudioTrackPipeline {
+        AudioTrackRole role = AudioTrackRole::Mixed;
+        std::string name;
+        std::unique_ptr<AacEncoder> encoder;
+    };
+    std::vector<AudioTrackPipeline> m_audioPipelines;
     ManualMp4Recorder m_manualRecorder;
 
     HANDLE m_stopEvent = nullptr;

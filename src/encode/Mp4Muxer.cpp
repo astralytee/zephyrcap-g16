@@ -3,6 +3,7 @@
 
 #include <Windows.h>
 #include <mfapi.h>
+#include <mferror.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <wrl/client.h>
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <sstream>
 
 using Microsoft::WRL::ComPtr;
 
@@ -173,16 +175,16 @@ bool Mp4Muxer::writeSnapshotToMp4(const ReplaySnapshot& snap,
     }
 
     DWORD audioStreamIdx = 0;
-    bool hasAudio = !snap.audioPackets.empty();
-    if (hasAudio) {
+    bool hasPrimaryAudio = !snap.audioTracks.empty() && !snap.audioTracks[0].packets.empty();
+    if (hasPrimaryAudio) {
+        const auto& t0 = snap.audioTracks[0];
         ComPtr<IMFMediaType> audioType;
         MFCreateMediaType(&audioType);
-        configureAudioMediaType(audioType.Get(), snap.audioSampleRate, snap.audioChannels,
-                                snap.audioBitrateBps, snap.aacUserData);
+        configureAudioMediaType(audioType.Get(), t0.sampleRate, t0.channels, t0.bitrateBps, t0.aacUserData);
         if (FAILED(writer->AddStream(audioType.Get(), &audioStreamIdx)) ||
             FAILED(writer->SetInputMediaType(audioStreamIdx, audioType.Get(), nullptr))) {
-            hasAudio = false;
-            Logger::warn("Mp4Muxer: AAC stream rejected by SinkWriter; saving video-only MP4.");
+            hasPrimaryAudio = false;
+            Logger::warn("Mp4Muxer: Primary AAC stream rejected by SinkWriter; saving video-only MP4.");
         }
     }
 
@@ -199,16 +201,18 @@ bool Mp4Muxer::writeSnapshotToMp4(const ReplaySnapshot& snap,
     int64_t lastVideoPts = -1;
     int64_t lastAudioPts = -1;
     const int64_t defaultVideoDur = 10000000LL / std::max(1u, snap.videoFps);
-    const int64_t defaultAudioDur = 1024LL * 10000000LL / std::max(1u, snap.audioSampleRate);
+    const uint32_t primarySampleRate = hasPrimaryAudio ? snap.audioTracks[0].sampleRate : 48000u;
+    const int64_t defaultAudioDur = 1024LL * 10000000LL / std::max(1u, primarySampleRate);
+    const auto* primaryAudioPkts = hasPrimaryAudio ? &snap.audioTracks[0].packets : nullptr;
 
-    while (vi < snap.videoPackets.size() || (hasAudio && ai < snap.audioPackets.size())) {
+    while (vi < snap.videoPackets.size() || (primaryAudioPkts && ai < primaryAudioPkts->size())) {
         bool pickVideo = false;
-        if (!hasAudio || ai >= snap.audioPackets.size()) {
+        if (!primaryAudioPkts || ai >= primaryAudioPkts->size()) {
             pickVideo = true;
         } else if (vi >= snap.videoPackets.size()) {
             pickVideo = false;
         } else {
-            pickVideo = (snap.videoPackets[vi].pts100ns <= snap.audioPackets[ai].pts100ns);
+            pickVideo = (snap.videoPackets[vi].pts100ns <= (*primaryAudioPkts)[ai].pts100ns);
         }
 
         if (pickVideo) {
@@ -222,7 +226,7 @@ bool Mp4Muxer::writeSnapshotToMp4(const ReplaySnapshot& snap,
                 return fail("WriteSample(video) failed.");
             }
         } else {
-            const auto& ap = snap.audioPackets[ai++];
+            const auto& ap = (*primaryAudioPkts)[ai++];
             int64_t pts = std::max<int64_t>(0, ap.pts100ns - snap.basePts100ns);
             if (pts <= lastAudioPts) pts = lastAudioPts + 1;
             lastAudioPts = pts;
@@ -243,16 +247,50 @@ bool Mp4Muxer::writeSnapshotToMp4(const ReplaySnapshot& snap,
         return fail(buf);
     }
 
+    // Append Track 2..N (and set clean hdlr track names + alternate_group=0) via ISO-BMFF post-pass
+    if (hasPrimaryAudio && (snap.audioTracks.size() >= 2 || !snap.audioTracks[0].name.empty())) {
+        std::vector<ExtraAudioTrackInput> extras;
+        for (size_t ti = 1; ti < snap.audioTracks.size(); ++ti) {
+            const auto& t = snap.audioTracks[ti];
+            if (t.packets.empty()) continue;
+            ExtraAudioTrackInput inp{};
+            inp.name = t.name;
+            inp.sampleRate = t.sampleRate;
+            inp.channels = t.channels;
+            inp.bitrateBps = t.bitrateBps;
+            inp.aacUserData = t.aacUserData;
+            inp.packets = &t.packets;
+            inp.basePts100ns = snap.basePts100ns;
+            extras.push_back(std::move(inp));
+        }
+
+        std::string appendErr;
+        if (!Mp4TrackAppender::appendAudioTracksToMp4(tmpPath, snap.audioTracks[0].name, extras, &appendErr)) {
+            std::filesystem::remove(tmpPath, ec);
+            return fail("Multi-track audio append failed: " + appendErr);
+        }
+    }
+
     if (!MoveFileExW(tmpPath.c_str(), outputPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         std::filesystem::remove(tmpPath, ec);
         return fail("Failed to move finalized MP4 into place.");
     }
 
-    char msg[256];
-    std::snprintf(msg, sizeof(msg), "Saved MP4 (%s %ux%u@%ufps, %zu video, %zu audio packets)",
-                  codecToString(snap.videoCodec).c_str(), snap.videoWidth, snap.videoHeight, snap.videoFps,
-                  snap.videoPackets.size(), hasAudio ? snap.audioPackets.size() : 0);
-    Logger::info(msg);
+    std::ostringstream oss;
+    oss << "Saved MP4 (" << codecToString(snap.videoCodec) << " "
+        << snap.videoWidth << "x" << snap.videoHeight << "@" << snap.videoFps << "fps, "
+        << snap.videoPackets.size() << " video, "
+        << (hasPrimaryAudio ? snap.audioTracks.size() : 0) << " audio tracks";
+    if (hasPrimaryAudio) {
+        oss << " [";
+        for (size_t i = 0; i < snap.audioTracks.size(); ++i) {
+            if (i > 0) oss << ", ";
+            oss << snap.audioTracks[i].name << ": " << snap.audioTracks[i].packets.size();
+        }
+        oss << "]";
+    }
+    oss << ")";
+    Logger::info(oss.str());
     return true;
 }
 
@@ -266,26 +304,44 @@ Mp4VerifyResult Mp4Muxer::verifyMp4File(const std::filesystem::path& mp4Path) {
         return res;
     }
 
-    constexpr DWORD kFirstVideo = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
-    constexpr DWORD kFirstAudio = static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
+    DWORD firstVideoStream = static_cast<DWORD>(-1);
+    std::vector<DWORD> audioStreamIndices;
 
-    ComPtr<IMFMediaType> nativeVid;
-    if (FAILED(reader->GetNativeMediaType(kFirstVideo, 0, &nativeVid)) || !nativeVid) {
+    for (DWORD sIdx = 0; sIdx < 16; ++sIdx) {
+        ComPtr<IMFMediaType> nativeMt;
+        hr = reader->GetNativeMediaType(sIdx, 0, &nativeMt);
+        if (hr == MF_E_INVALIDSTREAMNUMBER) break;
+        if (FAILED(hr) || !nativeMt) continue;
+
+        GUID major{};
+        if (FAILED(nativeMt->GetGUID(MF_MT_MAJOR_TYPE, &major))) continue;
+
+        if (major == MFMediaType_Video && firstVideoStream == static_cast<DWORD>(-1)) {
+            firstVideoStream = sIdx;
+            MFGetAttributeSize(nativeMt.Get(), MF_MT_FRAME_SIZE, &res.width, &res.height);
+            MFGetAttributeRatio(nativeMt.Get(), MF_MT_FRAME_RATE, &res.fpsNum, &res.fpsDen);
+        } else if (major == MFMediaType_Audio) {
+            audioStreamIndices.push_back(sIdx);
+        }
+    }
+
+    if (firstVideoStream == static_cast<DWORD>(-1)) {
         res.errorMessage = "No video stream found in MP4";
         return res;
     }
 
-    MFGetAttributeSize(nativeVid.Get(), MF_MT_FRAME_SIZE, &res.width, &res.height);
-    MFGetAttributeRatio(nativeVid.Get(), MF_MT_FRAME_RATE, &res.fpsNum, &res.fpsDen);
+    res.audioStreamCount = static_cast<uint32_t>(audioStreamIndices.size());
+    res.hasAudioStream = (res.audioStreamCount > 0);
 
-    ComPtr<IMFMediaType> nativeAud;
-    res.hasAudioStream = SUCCEEDED(reader->GetNativeMediaType(kFirstAudio, 0, &nativeAud)) && nativeAud != nullptr;
+    // Select video stream and decode up to 300 frames
+    reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+    reader->SetStreamSelection(firstVideoStream, TRUE);
 
     ComPtr<IMFMediaType> decType;
     if (SUCCEEDED(MFCreateMediaType(&decType))) {
         decType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
         decType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
-        reader->SetCurrentMediaType(kFirstVideo, nullptr, decType.Get());
+        reader->SetCurrentMediaType(firstVideoStream, nullptr, decType.Get());
     }
 
     for (uint32_t i = 0; i < 300; ++i) {
@@ -293,15 +349,45 @@ Mp4VerifyResult Mp4Muxer::verifyMp4File(const std::filesystem::path& mp4Path) {
         DWORD flags = 0;
         LONGLONG ts = 0;
         ComPtr<IMFSample> sample;
-        hr = reader->ReadSample(kFirstVideo, 0, &streamIdx, &flags, &ts, &sample);
+        hr = reader->ReadSample(firstVideoStream, 0, &streamIdx, &flags, &ts, &sample);
         if (FAILED(hr)) {
-            res.errorMessage = "ReadSample failed while decoding MP4";
+            res.errorMessage = "ReadSample failed while decoding video";
             return res;
         }
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
         if (sample) {
             ++res.decodedVideoFrames;
         }
+    }
+
+    // Verify EVERY audio stream can be demuxed & decoded to PCM by Media Foundation
+    for (DWORD aIdx : audioStreamIndices) {
+        ComPtr<IMFSourceReader> audioReader;
+        if (FAILED(MFCreateSourceReaderFromURL(mp4Path.c_str(), nullptr, &audioReader)) || !audioReader) {
+            res.decodedAudioSamplesPerTrack.push_back(0);
+            continue;
+        }
+        audioReader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+        audioReader->SetStreamSelection(aIdx, TRUE);
+
+        ComPtr<IMFMediaType> pcmType;
+        if (SUCCEEDED(MFCreateMediaType(&pcmType))) {
+            pcmType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+            pcmType->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+            audioReader->SetCurrentMediaType(aIdx, nullptr, pcmType.Get());
+        }
+
+        uint32_t decoded = 0;
+        for (uint32_t i = 0; i < 64; ++i) {
+            DWORD sOut = 0;
+            DWORD flags = 0;
+            LONGLONG ts = 0;
+            ComPtr<IMFSample> sample;
+            hr = audioReader->ReadSample(aIdx, 0, &sOut, &flags, &ts, &sample);
+            if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) break;
+            if (sample) ++decoded;
+        }
+        res.decodedAudioSamplesPerTrack.push_back(decoded);
     }
 
     res.valid = (res.width > 0 && res.height > 0 && res.decodedVideoFrames > 0);
@@ -315,11 +401,21 @@ ManualMp4Recorder::~ManualMp4Recorder() {
     stop();
 }
 
+void ManualMp4Recorder::cleanupSidecars() {
+    std::error_code ec;
+    for (auto& es : m_extraAudioStreams) {
+        if (es.file.is_open()) es.file.close();
+        if (!es.sidecarPath.empty()) {
+            std::filesystem::remove(es.sidecarPath, ec);
+        }
+    }
+    m_extraAudioStreams.clear();
+}
+
 bool ManualMp4Recorder::start(const std::filesystem::path& outputPath,
                               VideoCodec codec, uint32_t width, uint32_t height, uint32_t fps, uint32_t videoBitrateBps,
                               const std::vector<uint8_t>& videoSeqHeader,
-                              bool hasAudio, uint32_t audioSampleRate, uint32_t audioBitrateBps,
-                              const std::vector<uint8_t>& aacUserData,
+                              const std::vector<ManualAudioTrackConfig>& audioTracks,
                               uint32_t minFreeDiskGB,
                               std::string* outError) {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -340,6 +436,7 @@ bool ManualMp4Recorder::start(const std::filesystem::path& outputPath,
     m_tmpPath = outputPath;
     m_tmpPath += L".rec.mp4";
     std::filesystem::remove(m_tmpPath, ec);
+    cleanupSidecars();
 
     ComPtr<IMFAttributes> attrs;
     MFCreateAttributes(&attrs, 2);
@@ -363,19 +460,36 @@ bool ManualMp4Recorder::start(const std::filesystem::path& outputPath,
         return false;
     }
 
-    m_hasAudio = hasAudio;
-    if (m_hasAudio) {
+    m_hasPrimaryAudio = !audioTracks.empty();
+    m_primaryAudioName = m_hasPrimaryAudio ? audioTracks[0].name : std::string();
+    if (m_hasPrimaryAudio) {
+        const auto& t0 = audioTracks[0];
         ComPtr<IMFMediaType> at;
         MFCreateMediaType(&at);
-        configureAudioMediaType(at.Get(), audioSampleRate, 2, audioBitrateBps, aacUserData);
+        configureAudioMediaType(at.Get(), t0.sampleRate, t0.channels, t0.bitrateBps, t0.aacUserData);
         if (FAILED(m_writer->AddStream(at.Get(), &m_audioStreamIdx)) ||
             FAILED(m_writer->SetInputMediaType(m_audioStreamIdx, at.Get(), nullptr))) {
-            m_hasAudio = false;
+            m_hasPrimaryAudio = false;
+        }
+    }
+
+    // Open streaming temp sidecar files for Track 2..N
+    if (m_hasPrimaryAudio && audioTracks.size() >= 2) {
+        for (size_t i = 1; i < audioTracks.size(); ++i) {
+            ExtraAudioStream es{};
+            es.cfg = audioTracks[i];
+            es.sidecarPath = m_tmpPath;
+            es.sidecarPath += L".t" + std::to_wstring(i) + L".aac";
+            es.file.open(es.sidecarPath, std::ios::binary | std::ios::trunc);
+            if (es.file.is_open()) {
+                m_extraAudioStreams.push_back(std::move(es));
+            }
         }
     }
 
     if (FAILED(m_writer->BeginWriting())) {
         m_writer.Reset();
+        cleanupSidecars();
         if (outError) *outError = "Manual recording BeginWriting failed.";
         return false;
     }
@@ -383,7 +497,7 @@ bool ManualMp4Recorder::start(const std::filesystem::path& outputPath,
     m_sawKeyFrame = false;
     m_basePts100ns = -1;
     m_lastVideoPts = -1;
-    m_lastAudioPts = -1;
+    m_lastPrimaryAudioPts = -1;
     m_active = true;
     return true;
 }
@@ -402,14 +516,31 @@ void ManualMp4Recorder::pushVideo(const EncodedPacket& pkt) {
     writePacketToSink(m_writer.Get(), m_videoStreamIdx, pkt, pts, pkt.duration100ns, true);
 }
 
-void ManualMp4Recorder::pushAudio(const EncodedPacket& pkt) {
+void ManualMp4Recorder::pushAudio(size_t trackIndex, const EncodedPacket& pkt) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (!m_active || !m_writer || !m_hasAudio || !m_sawKeyFrame) return;
+    if (!m_active || !m_writer || !m_hasPrimaryAudio || !m_sawKeyFrame) return;
+    if (!pkt.data || pkt.data->empty()) return;
     if (pkt.pts100ns < m_basePts100ns) return;
+
+    if (trackIndex == 0) {
+        int64_t pts = std::max<int64_t>(0, pkt.pts100ns - m_basePts100ns);
+        if (pts <= m_lastPrimaryAudioPts) pts = m_lastPrimaryAudioPts + 1;
+        m_lastPrimaryAudioPts = pts;
+        writePacketToSink(m_writer.Get(), m_audioStreamIdx, pkt, pts, pkt.duration100ns, false);
+        return;
+    }
+
+    size_t extraIdx = trackIndex - 1;
+    if (extraIdx >= m_extraAudioStreams.size()) return;
+    auto& es = m_extraAudioStreams[extraIdx];
+    if (!es.file.is_open()) return;
+
     int64_t pts = std::max<int64_t>(0, pkt.pts100ns - m_basePts100ns);
-    if (pts <= m_lastAudioPts) pts = m_lastAudioPts + 1;
-    m_lastAudioPts = pts;
-    writePacketToSink(m_writer.Get(), m_audioStreamIdx, pkt, pts, pkt.duration100ns, false);
+    if (pts <= es.lastPts) pts = es.lastPts + 1;
+    es.lastPts = pts;
+
+    es.file.write(reinterpret_cast<const char*>(pkt.data->data()), static_cast<std::streamsize>(pkt.data->size()));
+    es.samples.push_back({ static_cast<uint32_t>(pkt.data->size()), pts, pkt.duration100ns });
 }
 
 bool ManualMp4Recorder::stop(std::string* outError) {
@@ -420,12 +551,46 @@ bool ManualMp4Recorder::stop(std::string* outError) {
     HRESULT hr = m_writer ? m_writer->Finalize() : E_FAIL;
     m_writer.Reset();
 
+    for (auto& es : m_extraAudioStreams) {
+        if (es.file.is_open()) {
+            es.file.flush();
+            es.file.close();
+        }
+    }
+
     std::error_code ec;
     if (FAILED(hr) || !m_sawKeyFrame) {
+        cleanupSidecars();
         std::filesystem::remove(m_tmpPath, ec);
         if (outError) *outError = "Manual recording finalize failed.";
         return false;
     }
+
+    if (m_hasPrimaryAudio && (!m_extraAudioStreams.empty() || !m_primaryAudioName.empty())) {
+        std::vector<ExtraAudioTrackInput> extras;
+        for (const auto& es : m_extraAudioStreams) {
+            if (es.samples.empty()) continue;
+            ExtraAudioTrackInput inp{};
+            inp.name = es.cfg.name;
+            inp.sampleRate = es.cfg.sampleRate;
+            inp.channels = es.cfg.channels;
+            inp.bitrateBps = es.cfg.bitrateBps;
+            inp.aacUserData = es.cfg.aacUserData;
+            inp.rawDataPath = es.sidecarPath;
+            inp.samples = es.samples;
+            extras.push_back(std::move(inp));
+        }
+
+        std::string appendErr;
+        if (!Mp4TrackAppender::appendAudioTracksToMp4(m_tmpPath, m_primaryAudioName, extras, &appendErr)) {
+            cleanupSidecars();
+            std::filesystem::remove(m_tmpPath, ec);
+            if (outError) *outError = "Manual recording multi-track append failed: " + appendErr;
+            return false;
+        }
+    }
+
+    cleanupSidecars();
 
     if (!MoveFileExW(m_tmpPath.c_str(), m_finalPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         std::filesystem::remove(m_tmpPath, ec);

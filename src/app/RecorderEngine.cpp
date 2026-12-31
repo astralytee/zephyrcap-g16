@@ -54,6 +54,14 @@ std::string EngineStatus::toJson() const {
         << "\"audio_active\":" << (audioActive ? "true" : "false") << ","
         << "\"mic_active\":" << (micActive ? "true" : "false") << ","
         << "\"mic_muted\":" << (micMuted ? "true" : "false") << ","
+        << "\"audio_track_mode\":\"" << audioTrackModeToString(audioTrackMode) << "\","
+        << "\"audio_track_count\":" << audioTrackCount << ","
+        << "\"audio_track_names\":[";
+    for (size_t i = 0; i < audioTrackNames.size(); ++i) {
+        if (i > 0) oss << ",";
+        oss << "\"" << jsonEscape(audioTrackNames[i]) << "\"";
+    }
+    oss << "],"
         << "\"core_optimizer\":" << (coreOptimizerEnabled ? "true" : "false") << ","
         << "\"core_summary\":\"" << jsonEscape(coreSummary) << "\","
         << "\"encoded_video_frames\":" << encodedVideoFrames << ","
@@ -180,10 +188,51 @@ bool RecorderEngine::start(const AppConfig& cfg) {
     }
 
     m_audioInitialized = false;
-    if (m_cfg.captureAudio) {
-        if (m_audioCap.init(m_cfg.captureMic, m_cfg.systemVolumePct, m_cfg.micVolumePct, m_cfg.micNoiseGateDb)) {
-            if (m_aac.init(m_audioCap.sampleRate(), m_cfg.audioBitrateKbps, &m_replayBuffer)) {
+    m_audioPipelines.clear();
+    if (m_cfg.captureAudio || m_cfg.captureMic) {
+        if (m_audioCap.init(m_cfg.captureAudio, m_cfg.captureMic, m_cfg.systemVolumePct, m_cfg.micVolumePct, m_cfg.micNoiseGateDb)) {
+            const bool hasSys = m_audioCap.hasSystem();
+            const bool hasMic = m_audioCap.hasMic();
+
+            auto addTrack = [&](AudioTrackRole role, const char* name) {
+                auto enc = std::make_unique<AacEncoder>();
+                uint32_t idx = static_cast<uint32_t>(m_audioPipelines.size());
+                if (enc->init(m_audioCap.sampleRate(), m_cfg.audioBitrateKbps, &m_replayBuffer, idx, name)) {
+                    AudioTrackPipeline pipe{};
+                    pipe.role = role;
+                    pipe.name = name;
+                    pipe.encoder = std::move(enc);
+                    m_audioPipelines.push_back(std::move(pipe));
+                }
+            };
+
+            if (hasSys && hasMic) {
+                switch (m_cfg.audioTrackMode) {
+                    case AudioTrackMode::Single:
+                        addTrack(AudioTrackRole::Mixed, "Mixed Audio");
+                        break;
+                    case AudioTrackMode::Separate:
+                        addTrack(AudioTrackRole::System, "System Audio");
+                        addTrack(AudioTrackRole::Mic, "Microphone");
+                        break;
+                    case AudioTrackMode::MixedAndSeparate:
+                        addTrack(AudioTrackRole::Mixed, "Mixed Audio");
+                        addTrack(AudioTrackRole::System, "System Audio");
+                        addTrack(AudioTrackRole::Mic, "Microphone");
+                        break;
+                }
+            } else if (hasSys) {
+                addTrack(AudioTrackRole::System, "System Audio");
+            } else if (hasMic) {
+                addTrack(AudioTrackRole::Mic, "Microphone");
+            }
+
+            if (!m_audioPipelines.empty()) {
                 m_audioInitialized = m_audioCap.start();
+                if (!m_audioInitialized) {
+                    m_audioPipelines.clear();
+                    m_audioCap.shutdown();
+                }
             } else {
                 m_audioCap.shutdown();
             }
@@ -216,7 +265,10 @@ void RecorderEngine::stop() {
     if (m_videoThread.joinable()) m_videoThread.join();
     if (m_audioThread.joinable()) m_audioThread.join();
 
-    m_aac.shutdown();
+    for (auto& pipe : m_audioPipelines) {
+        if (pipe.encoder) pipe.encoder->shutdown();
+    }
+    m_audioPipelines.clear();
     m_audioCap.shutdown();
     m_audioInitialized = false;
 
@@ -273,13 +325,26 @@ bool RecorderEngine::startManualRecording(std::string* outError) {
         return false;
     }
 
+    std::vector<ManualAudioTrackConfig> audioTracks;
+    if (m_audioInitialized) {
+        for (const auto& pipe : m_audioPipelines) {
+            if (!pipe.encoder) continue;
+            ManualAudioTrackConfig tc{};
+            tc.name = pipe.name;
+            tc.sampleRate = pipe.encoder->sampleRate();
+            tc.channels = 2;
+            tc.bitrateBps = pipe.encoder->bitrateKbps() * 1000u;
+            tc.aacUserData = pipe.encoder->userData();
+            audioTracks.push_back(std::move(tc));
+        }
+    }
+
     auto path = generateClipPath("_REC");
     bool ok = m_manualRecorder.start(
         path,
         m_cfg.codec, m_activeWidth, m_activeHeight, m_cfg.fps, m_cfg.videoBitrateKbps * 1000u,
         m_videoEnc.sequenceHeader(),
-        m_audioInitialized, m_audioCap.sampleRate(), m_cfg.audioBitrateKbps * 1000u,
-        m_aac.userData(),
+        audioTracks,
         m_cfg.minFreeDiskGB,
         outError);
 
@@ -289,9 +354,13 @@ bool RecorderEngine::startManualRecording(std::string* outError) {
         m_manualRecorder.pushVideo(pkt);
     });
     if (m_audioInitialized) {
-        m_aac.setSecondaryPacketSink([this](const EncodedPacket& pkt) {
-            m_manualRecorder.pushAudio(pkt);
-        });
+        for (size_t i = 0; i < m_audioPipelines.size(); ++i) {
+            if (m_audioPipelines[i].encoder) {
+                m_audioPipelines[i].encoder->setSecondaryPacketSink([this, i](const EncodedPacket& pkt) {
+                    m_manualRecorder.pushAudio(i, pkt);
+                });
+            }
+        }
     }
     m_videoEnc.requestKeyFrame();
     Logger::info("Manual recording started.");
@@ -300,7 +369,9 @@ bool RecorderEngine::startManualRecording(std::string* outError) {
 
 bool RecorderEngine::stopManualRecording(std::filesystem::path* outPath, std::string* outError) {
     m_videoEnc.setSecondaryPacketSink(nullptr);
-    m_aac.setSecondaryPacketSink(nullptr);
+    for (auto& pipe : m_audioPipelines) {
+        if (pipe.encoder) pipe.encoder->setSecondaryPacketSink(nullptr);
+    }
     if (!m_manualRecorder.isActive()) {
         if (outError) *outError = "No active manual recording.";
         return false;
@@ -409,22 +480,41 @@ void RecorderEngine::audioCaptureLoop() {
     DWORD taskIdx = 0;
     HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Audio", &taskIdx);
 
-    std::vector<int16_t> pcm;
+    bool wantSys = false;
+    bool wantMic = false;
+    bool wantMixed = false;
+    for (const auto& pipe : m_audioPipelines) {
+        if (pipe.role == AudioTrackRole::System) wantSys = true;
+        else if (pipe.role == AudioTrackRole::Mic) wantMic = true;
+        else if (pipe.role == AudioTrackRole::Mixed) wantMixed = true;
+    }
+
+    std::vector<int16_t> sysPcm;
+    std::vector<int16_t> micPcm;
+    std::vector<int16_t> mixedPcm;
     while (m_running.load(std::memory_order_acquire)) {
         if (WaitForSingleObject(m_stopEvent, 10) == WAIT_OBJECT_0) {
             break;
         }
         if (m_paused.load(std::memory_order_acquire) || m_batteryPaused.load(std::memory_order_acquire)) {
-            uint32_t dummy = 0;
-            m_audioCap.readMixedPcm16(pcm, dummy);
+            m_audioCap.discardPending();
             continue;
         }
 
         uint32_t frames = 0;
-        if (m_audioCap.readMixedPcm16(pcm, frames) && frames > 0) {
+        if (m_audioCap.readSeparatePcm16(sysPcm, micPcm, mixedPcm, frames, wantSys, wantMic, wantMixed) && frames > 0) {
             int64_t pts100ns = FramePacer::queryQpcNow100ns() - m_sessionStartQpc100ns;
             if (pts100ns < 0) pts100ns = 0;
-            m_aac.encodePcm16(pcm.data(), frames, pts100ns);
+            for (auto& pipe : m_audioPipelines) {
+                if (!pipe.encoder) continue;
+                if (pipe.role == AudioTrackRole::System && !sysPcm.empty()) {
+                    pipe.encoder->encodePcm16(sysPcm.data(), frames, pts100ns);
+                } else if (pipe.role == AudioTrackRole::Mic && !micPcm.empty()) {
+                    pipe.encoder->encodePcm16(micPcm.data(), frames, pts100ns);
+                } else if (pipe.role == AudioTrackRole::Mixed && !mixedPcm.empty()) {
+                    pipe.encoder->encodePcm16(mixedPcm.data(), frames, pts100ns);
+                }
+            }
         }
     }
 
@@ -525,11 +615,19 @@ EngineStatus RecorderEngine::status() const {
     st.audioActive = m_audioInitialized;
     st.micActive = m_audioCap.hasMic();
     st.micMuted = m_audioCap.isMicMuted();
+    st.audioTrackMode = m_cfg.audioTrackMode;
+    st.audioTrackCount = static_cast<uint32_t>(m_audioPipelines.size());
+    st.audioTrackNames.reserve(m_audioPipelines.size());
+    uint64_t totalAudioPkts = 0;
+    for (const auto& pipe : m_audioPipelines) {
+        st.audioTrackNames.push_back(pipe.name);
+        if (pipe.encoder) totalAudioPkts += pipe.encoder->encodedPackets();
+    }
     st.coreOptimizerEnabled = m_cfg.coreOptimizer;
     st.coreSummary = m_coreOpt.summaryString();
     st.encodedVideoFrames = m_videoEnc.encodedFrames();
     st.droppedVideoFrames = m_videoEnc.droppedFrames();
-    st.encodedAudioPackets = m_aac.encodedPackets();
+    st.encodedAudioPackets = totalAudioPkts;
     st.muxRecoveries = m_muxRecoveries.load(std::memory_order_relaxed);
     st.freeDiskGB = Mp4Muxer::queryFreeDiskGB(m_cfg.outputDir);
     st.bufferStats = m_replayBuffer.stats();

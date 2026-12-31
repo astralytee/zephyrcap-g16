@@ -22,9 +22,12 @@ std::vector<uint8_t> AacEncoder::userData() const {
     return m_userData;
 }
 
-bool AacEncoder::init(uint32_t sampleRate, uint32_t bitrateKbps, ReplayBuffer* replayBuffer) {
+bool AacEncoder::init(uint32_t sampleRate, uint32_t bitrateKbps, ReplayBuffer* replayBuffer,
+                      uint32_t trackIndex, std::string trackName) {
     shutdown();
     m_replayBuffer = replayBuffer;
+    m_trackIndex = trackIndex;
+    m_trackName = trackName.empty() ? ("Audio " + std::to_string(trackIndex + 1)) : std::move(trackName);
     m_sampleRate = (sampleRate == 44100 || sampleRate == 48000) ? sampleRate : 48000;
     // Microsoft AAC MFT supports 96, 128, 160, 192 kbps (192 kbps is max in inbox mfAACEnc.dll)
     m_bitrateKbps = (bitrateKbps >= 192) ? 192u : ((bitrateKbps >= 160) ? 160u : 128u);
@@ -92,9 +95,6 @@ bool AacEncoder::init(uint32_t sampleRate, uint32_t bitrateKbps, ReplayBuffer* r
         if (SUCCEEDED(curOut->GetBlobSize(MF_MT_USER_DATA, &userDataLen)) && userDataLen > 0) {
             m_userData.resize(userDataLen);
             curOut->GetBlob(MF_MT_USER_DATA, m_userData.data(), userDataLen, &userDataLen);
-            if (m_replayBuffer) {
-                m_replayBuffer->setAacUserData(m_userData);
-            }
         }
     }
 
@@ -104,15 +104,16 @@ bool AacEncoder::init(uint32_t sampleRate, uint32_t bitrateKbps, ReplayBuffer* r
     }
 
     if (m_replayBuffer) {
-        m_replayBuffer->setAudioFormat(m_sampleRate, 2, m_bitrateKbps * 1000u);
+        m_replayBuffer->setAudioTrackFormat(m_trackIndex, m_trackName, m_sampleRate, 2, m_bitrateKbps * 1000u, m_userData);
     }
 
     m_mft->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
     m_mft->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
     m_encodedPackets.store(0, std::memory_order_relaxed);
 
-    char msg[128];
-    std::snprintf(msg, sizeof(msg), "AAC Encoder initialized: %u Hz stereo @ %u kbps", m_sampleRate, m_bitrateKbps);
+    char msg[192];
+    std::snprintf(msg, sizeof(msg), "AAC Encoder [Track %u: %s] initialized: %u Hz stereo @ %u kbps",
+                  m_trackIndex + 1, m_trackName.c_str(), m_sampleRate, m_bitrateKbps);
     Logger::info(msg);
     return true;
 }
@@ -204,7 +205,7 @@ void AacEncoder::drainOutput() {
             }
         }
         if (m_replayBuffer) {
-            m_replayBuffer->pushAudio(std::move(pkt));
+            m_replayBuffer->pushAudio(m_trackIndex, std::move(pkt));
         }
     }
 }

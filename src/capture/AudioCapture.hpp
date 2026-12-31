@@ -7,18 +7,20 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <vector>
 
 namespace zephyrcap {
 
 // Dual WASAPI capture: System Loopback (games + Discord) + optional Microphone,
-// mixed in stereo float32 with live gain, mute, and RMS noise gate, outputting int16 PCM.
+// outputting frame-locked stereo int16 PCM per source (and optional mixed PCM)
+// with live gain, mute, and RMS noise gate.
 class AudioCapture {
 public:
     AudioCapture() = default;
     ~AudioCapture();
 
-    bool init(bool captureMic, uint32_t sysVolPct = 100, uint32_t micVolPct = 100, int32_t micNoiseGateDb = -80);
+    bool init(bool captureSystem, bool captureMic, uint32_t sysVolPct = 100, uint32_t micVolPct = 100, int32_t micNoiseGateDb = -80);
     bool start();
     void shutdown();
 
@@ -26,9 +28,20 @@ public:
     void setMicMuted(bool muted) { m_micMuted.store(muted, std::memory_order_release); }
     bool isMicMuted() const { return m_micMuted.load(std::memory_order_acquire); }
 
-    bool readMixedPcm16(std::vector<int16_t>& outStereoPcm, uint32_t& outFrames);
+    // Drains WASAPI buffers and emits synchronized int16 stereo PCM for requested tracks.
+    bool readSeparatePcm16(std::vector<int16_t>& outSysPcm,
+                           std::vector<int16_t>& outMicPcm,
+                           std::vector<int16_t>& outMixedPcm,
+                           uint32_t& outFrames,
+                           bool wantSys,
+                           bool wantMic,
+                           bool wantMixed);
+
+    // Discards queued WASAPI packets (e.g., while paused).
+    void discardPending();
 
     uint32_t sampleRate() const { return m_sampleRate; }
+    bool hasSystem() const { return m_sysClient != nullptr; }
     bool hasMic() const { return m_micClient != nullptr; }
 
 private:
@@ -44,7 +57,7 @@ private:
                       Microsoft::WRL::ComPtr<IAudioCaptureClient>& capture,
                       StreamInfo& info);
     static void drainToStereoFloat(IAudioCaptureClient* cap, const StreamInfo& info,
-                                   uint32_t targetRate, std::vector<float>& outStereo);
+                                   uint32_t targetRate, std::deque<float>& outQueue);
 
     Microsoft::WRL::ComPtr<IAudioClient> m_sysClient;
     Microsoft::WRL::ComPtr<IAudioCaptureClient> m_sysCapture;
@@ -60,8 +73,10 @@ private:
     std::atomic<float> m_micGateRms{ 0.0f };
     std::atomic<bool> m_micMuted{ false };
 
-    std::vector<float> m_sysScratch;
-    std::vector<float> m_micScratch;
+    std::deque<float> m_sysQueue;
+    std::deque<float> m_micQueue;
+    std::vector<float> m_sysBlock;
+    std::vector<float> m_micBlock;
 };
 
 } // namespace zephyrcap

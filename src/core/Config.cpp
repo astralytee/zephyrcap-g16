@@ -127,6 +127,23 @@ ResolutionMode resolutionModeFromString(const std::string& s, ResolutionMode fal
     return fallback;
 }
 
+std::string audioTrackModeToString(AudioTrackMode m) {
+    switch (m) {
+        case AudioTrackMode::Single: return "single";
+        case AudioTrackMode::Separate: return "separate";
+        case AudioTrackMode::MixedAndSeparate: return "mixed_and_separate";
+    }
+    return "separate";
+}
+
+AudioTrackMode audioTrackModeFromString(const std::string& s, AudioTrackMode fallback) {
+    auto low = toLower(trim(s));
+    if (low == "single" || low == "mixed" || low == "combined") return AudioTrackMode::Single;
+    if (low == "separate" || low == "multi" || low == "split") return AudioTrackMode::Separate;
+    if (low == "mixed_and_separate" || low == "all" || low == "three" || low == "3") return AudioTrackMode::MixedAndSeparate;
+    return fallback;
+}
+
 std::wstring AppConfig::defaultOutputDir() {
     PWSTR videosPath = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Videos, 0, nullptr, &videosPath)) && videosPath) {
@@ -190,6 +207,7 @@ AppConfig AppConfig::parseIni(const std::string& content, AppConfig cfg) {
         else if (key == "filename_prefix" && !val.empty()) cfg.filenamePrefix = sanitizePrefix(val);
         else if (key == "capture_audio") cfg.captureAudio = parseBool(val, cfg.captureAudio);
         else if (key == "capture_mic") cfg.captureMic = parseBool(val, cfg.captureMic);
+        else if (key == "audio_track_mode") cfg.audioTrackMode = audioTrackModeFromString(val, cfg.audioTrackMode);
         else if (key == "audio_kbps") {
             uint32_t ak = parseU32(val, cfg.audioBitrateKbps, 96, 320);
             if (ak <= 144) cfg.audioBitrateKbps = 128;
@@ -246,6 +264,7 @@ std::string AppConfig::serializeIni() const {
         << "\n[audio]\n"
         << "capture_audio=" << (captureAudio ? "true" : "false") << "\n"
         << "capture_mic=" << (captureMic ? "true" : "false") << "\n"
+        << "audio_track_mode=" << audioTrackModeToString(audioTrackMode) << "\n"
         << "audio_kbps=" << audioBitrateKbps << "\n"
         << "system_volume=" << systemVolumePct << "\n"
         << "mic_volume=" << micVolumePct << "\n"
@@ -298,6 +317,7 @@ bool AppConfig::videoPipelineDiffersFrom(const AppConfig& o) const {
            gopSeconds != o.gopSeconds ||
            captureAudio != o.captureAudio ||
            captureMic != o.captureMic ||
+           audioTrackMode != o.audioTrackMode ||
            audioBitrateKbps != o.audioBitrateKbps ||
            allowSwFallback != o.allowSwFallback;
 }

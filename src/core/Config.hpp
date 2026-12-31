@@ -23,12 +23,20 @@ enum class ResolutionMode : uint32_t {
     Custom = 1, // Explicit width x height (e.g., 2560x1280, 2560x1440, 1920x1080)
 };
 
+enum class AudioTrackMode : uint32_t {
+    Single = 0,           // 1 mixed stereo track (System + Mic)
+    Separate = 1,         // 2 separate tracks: Track 1 = System Audio, Track 2 = Microphone
+    MixedAndSeparate = 2, // 3 tracks: Track 1 = Mixed, Track 2 = System Audio, Track 3 = Microphone
+};
+
 std::string codecToString(VideoCodec c);
 VideoCodec codecFromString(const std::string& s, VideoCodec fallback = VideoCodec::HEVC);
 std::string rateControlToString(RateControlMode rc);
 RateControlMode rateControlFromString(const std::string& s, RateControlMode fallback = RateControlMode::VBR);
 std::string resolutionModeToString(ResolutionMode m);
 ResolutionMode resolutionModeFromString(const std::string& s, ResolutionMode fallback = ResolutionMode::Source);
+std::string audioTrackModeToString(AudioTrackMode m);
+AudioTrackMode audioTrackModeFromString(const std::string& s, AudioTrackMode fallback = AudioTrackMode::Separate);
 
 struct AppConfig {
     // Video
@@ -52,6 +60,7 @@ struct AppConfig {
     // Audio
     bool captureAudio = true;
     bool captureMic = true;
+    AudioTrackMode audioTrackMode = AudioTrackMode::Separate;
     uint32_t audioBitrateKbps = 192;   // 128, 192, 256, 320
     uint32_t systemVolumePct = 100;    // 0..200
     uint32_t micVolumePct = 100;       // 0..200

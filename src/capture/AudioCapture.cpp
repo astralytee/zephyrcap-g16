@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 using Microsoft::WRL::ComPtr;
 
@@ -108,36 +109,52 @@ bool AudioCapture::initEndpoint(bool isLoopback,
     return true;
 }
 
-bool AudioCapture::init(bool captureMic, uint32_t sysVolPct, uint32_t micVolPct, int32_t micNoiseGateDb) {
+bool AudioCapture::init(bool captureSystem, bool captureMic, uint32_t sysVolPct, uint32_t micVolPct, int32_t micNoiseGateDb) {
     shutdown();
     setVolumes(sysVolPct, micVolPct, micNoiseGateDb);
 
-    if (!initEndpoint(true, m_sysClient, m_sysCapture, m_sysInfo)) {
-        Logger::warn("WASAPI system loopback unavailable.");
-        return false;
-    }
-    m_sampleRate = m_sysInfo.sampleRate;
-
-    if (captureMic) {
-        if (!initEndpoint(false, m_micClient, m_micCapture, m_micInfo)) {
-            Logger::warn("WASAPI microphone unavailable; continuing with system audio only.");
+    if (captureSystem) {
+        if (!initEndpoint(true, m_sysClient, m_sysCapture, m_sysInfo)) {
+            Logger::warn("WASAPI system loopback unavailable.");
         }
     }
 
-    char msg[160];
-    std::snprintf(msg, sizeof(msg), "WASAPI AudioCapture initialized: %u Hz (sys=%u ch, mic=%s)",
-                  m_sampleRate, m_sysInfo.channels, m_micClient ? "active" : "off");
+    if (captureMic) {
+        if (!initEndpoint(false, m_micClient, m_micCapture, m_micInfo)) {
+            Logger::warn("WASAPI microphone unavailable; continuing without microphone.");
+        }
+    }
+
+    if (!m_sysClient && !m_micClient) {
+        Logger::warn("WASAPI AudioCapture: no audio endpoints available.");
+        return false;
+    }
+
+    uint32_t rawRate = m_sysClient ? m_sysInfo.sampleRate : m_micInfo.sampleRate;
+    m_sampleRate = (rawRate == 44100u) ? 44100u : 48000u;
+
+    char msg[192];
+    std::snprintf(msg, sizeof(msg), "WASAPI AudioCapture initialized: %u Hz (sys=%s/%u ch, mic=%s/%u ch)",
+                  m_sampleRate,
+                  m_sysClient ? "active" : "off", m_sysClient ? m_sysInfo.channels : 0u,
+                  m_micClient ? "active" : "off", m_micClient ? m_micInfo.channels : 0u);
     Logger::info(msg);
     return true;
 }
 
 bool AudioCapture::start() {
-    if (!m_sysClient) return false;
-    if (FAILED(m_sysClient->Start())) return false;
-    if (m_micClient) {
-        m_micClient->Start();
+    if (!m_sysClient && !m_micClient) return false;
+    if (m_sysClient && FAILED(m_sysClient->Start())) {
+        Logger::warn("WASAPI system loopback Start() failed.");
+        m_sysCapture.Reset();
+        m_sysClient.Reset();
     }
-    return true;
+    if (m_micClient && FAILED(m_micClient->Start())) {
+        Logger::warn("WASAPI microphone Start() failed.");
+        m_micCapture.Reset();
+        m_micClient.Reset();
+    }
+    return (m_sysClient != nullptr) || (m_micClient != nullptr);
 }
 
 void AudioCapture::shutdown() {
@@ -147,12 +164,14 @@ void AudioCapture::shutdown() {
     m_sysClient.Reset();
     m_micCapture.Reset();
     m_micClient.Reset();
-    m_sysScratch.clear();
-    m_micScratch.clear();
+    m_sysQueue.clear();
+    m_micQueue.clear();
+    m_sysBlock.clear();
+    m_micBlock.clear();
 }
 
 void AudioCapture::drainToStereoFloat(IAudioCaptureClient* cap, const StreamInfo& info,
-                                      uint32_t targetRate, std::vector<float>& outStereo) {
+                                      uint32_t targetRate, std::deque<float>& outQueue) {
     if (!cap) return;
     UINT32 packetFrames = 0;
     while (SUCCEEDED(cap->GetNextPacketSize(&packetFrames)) && packetFrames > 0) {
@@ -165,16 +184,14 @@ void AudioCapture::drainToStereoFloat(IAudioCaptureClient* cap, const StreamInfo
         const uint32_t bytesPerSample = info.bitsPerSample / 8;
         const uint32_t frameStride = bytesPerSample * info.channels;
 
-        // Fast linear resample if mic rate differs from loopback rate
         const double ratio = static_cast<double>(info.sampleRate) / static_cast<double>(targetRate);
         const uint32_t outCount = (info.sampleRate == targetRate)
             ? numFrames
             : static_cast<uint32_t>(std::max<double>(1.0, std::round(numFrames / ratio)));
 
-        size_t base = outStereo.size();
-        outStereo.resize(base + static_cast<size_t>(outCount) * 2, 0.0f);
-
-        if (!silent) {
+        if (silent) {
+            outQueue.insert(outQueue.end(), static_cast<size_t>(outCount) * 2, 0.0f);
+        } else {
             for (uint32_t i = 0; i < outCount; ++i) {
                 uint32_t srcIdx = (info.sampleRate == targetRate)
                     ? i
@@ -184,31 +201,93 @@ void AudioCapture::drainToStereoFloat(IAudioCaptureClient* cap, const StreamInfo
                 float r = (info.channels >= 2)
                     ? readSampleAsFloat(fptr + bytesPerSample, info.bitsPerSample, info.isFloat)
                     : l;
-                outStereo[base + static_cast<size_t>(i) * 2 + 0] = l;
-                outStereo[base + static_cast<size_t>(i) * 2 + 1] = r;
+                outQueue.push_back(l);
+                outQueue.push_back(r);
             }
         }
         cap->ReleaseBuffer(numFrames);
     }
 }
 
-bool AudioCapture::readMixedPcm16(std::vector<int16_t>& outStereoPcm, uint32_t& outFrames) {
-    outStereoPcm.clear();
-    outFrames = 0;
-    if (!m_sysCapture) return false;
-
-    m_sysScratch.clear();
-    m_micScratch.clear();
-
-    drainToStereoFloat(m_sysCapture.Get(), m_sysInfo, m_sampleRate, m_sysScratch);
+void AudioCapture::discardPending() {
+    if (m_sysCapture) {
+        drainToStereoFloat(m_sysCapture.Get(), m_sysInfo, m_sampleRate, m_sysQueue);
+    }
     if (m_micCapture) {
-        drainToStereoFloat(m_micCapture.Get(), m_micInfo, m_sampleRate, m_micScratch);
+        drainToStereoFloat(m_micCapture.Get(), m_micInfo, m_sampleRate, m_micQueue);
+    }
+    m_sysQueue.clear();
+    m_micQueue.clear();
+}
+
+bool AudioCapture::readSeparatePcm16(std::vector<int16_t>& outSysPcm,
+                                     std::vector<int16_t>& outMicPcm,
+                                     std::vector<int16_t>& outMixedPcm,
+                                     uint32_t& outFrames,
+                                     bool wantSys,
+                                     bool wantMic,
+                                     bool wantMixed) {
+    outSysPcm.clear();
+    outMicPcm.clear();
+    outMixedPcm.clear();
+    outFrames = 0;
+    if (!m_sysCapture && !m_micCapture) return false;
+
+    if (m_sysCapture) {
+        drainToStereoFloat(m_sysCapture.Get(), m_sysInfo, m_sampleRate, m_sysQueue);
+    }
+    if (m_micCapture) {
+        drainToStereoFloat(m_micCapture.Get(), m_micInfo, m_sampleRate, m_micQueue);
     }
 
-    size_t sysFrames = m_sysScratch.size() / 2;
-    size_t micFrames = m_micScratch.size() / 2;
-    size_t totalFrames = std::max(sysFrames, micFrames);
-    if (totalFrames == 0) return false;
+    size_t sysFrames = m_sysQueue.size() / 2;
+    size_t micFrames = m_micQueue.size() / 2;
+
+    size_t emitFrames = 0;
+    const size_t silenceThresholdFrames = std::max<size_t>(1, m_sampleRate / 33); // ~30 ms
+    const size_t maxLeadFrames = std::max<size_t>(1, m_sampleRate / 10);          // ~100 ms
+
+    if (m_sysCapture && m_micCapture) {
+        if (sysFrames > 0 && micFrames > 0) {
+            emitFrames = std::min(sysFrames, micFrames);
+            // If one queue ran far ahead (>100ms), emit more so latency never drifts
+            if (sysFrames > micFrames + maxLeadFrames) {
+                emitFrames = sysFrames - silenceThresholdFrames;
+            } else if (micFrames > sysFrames + maxLeadFrames) {
+                emitFrames = micFrames - silenceThresholdFrames;
+            }
+        } else if (sysFrames == 0 && micFrames >= silenceThresholdFrames) {
+            // System loopback is silent (WASAPI loopback stops delivering packets during silence)
+            emitFrames = micFrames;
+        } else if (micFrames == 0 && sysFrames >= silenceThresholdFrames) {
+            // Microphone temporarily delivered no packets
+            emitFrames = sysFrames;
+        } else {
+            return false;
+        }
+    } else if (m_sysCapture) {
+        emitFrames = sysFrames;
+    } else {
+        emitFrames = micFrames;
+    }
+
+    if (emitFrames == 0) return false;
+
+    const size_t emitSamples = emitFrames * 2;
+    m_sysBlock.assign(emitSamples, 0.0f);
+    m_micBlock.assign(emitSamples, 0.0f);
+
+    const size_t takeSys = std::min(m_sysQueue.size(), emitSamples);
+    for (size_t i = 0; i < takeSys; ++i) {
+        m_sysBlock[i] = m_sysQueue.front();
+        m_sysQueue.pop_front();
+    }
+
+    const size_t takeMic = std::min(m_micQueue.size(), emitSamples);
+    for (size_t i = 0; i < takeMic; ++i) {
+        m_micBlock[i] = m_micQueue.front();
+        m_micQueue.pop_front();
+    }
 
     const float sysGain = m_sysGain.load(std::memory_order_acquire);
     const bool micMuted = m_micMuted.load(std::memory_order_acquire);
@@ -216,29 +295,37 @@ bool AudioCapture::readMixedPcm16(std::vector<int16_t>& outStereoPcm, uint32_t& 
 
     // Optional RMS noise gate for mic
     const float gateRms = m_micGateRms.load(std::memory_order_acquire);
-    if (micGain > 0.0f && gateRms > 0.0f && micFrames > 0) {
+    if (micGain > 0.0f && gateRms > 0.0f && takeMic > 0) {
         double sumSq = 0.0;
-        for (float s : m_micScratch) sumSq += static_cast<double>(s) * s;
-        float rms = static_cast<float>(std::sqrt(sumSq / static_cast<double>(m_micScratch.size())));
+        for (size_t i = 0; i < takeMic; ++i) {
+            double s = static_cast<double>(m_micBlock[i]);
+            sumSq += s * s;
+        }
+        float rms = static_cast<float>(std::sqrt(sumSq / static_cast<double>(takeMic)));
         if (rms < gateRms) {
             micGain = 0.0f;
         }
     }
 
-    outStereoPcm.resize(totalFrames * 2);
-    for (size_t i = 0; i < totalFrames; ++i) {
-        float sl = (i < sysFrames) ? m_sysScratch[i * 2 + 0] * sysGain : 0.0f;
-        float sr = (i < sysFrames) ? m_sysScratch[i * 2 + 1] * sysGain : 0.0f;
-        float ml = (i < micFrames) ? m_micScratch[i * 2 + 0] * micGain : 0.0f;
-        float mr = (i < micFrames) ? m_micScratch[i * 2 + 1] * micGain : 0.0f;
+    if (wantSys) outSysPcm.resize(emitSamples);
+    if (wantMic) outMicPcm.resize(emitSamples);
+    if (wantMixed) outMixedPcm.resize(emitSamples);
 
-        float l = std::clamp(sl + ml, -1.0f, 1.0f);
-        float r = std::clamp(sr + mr, -1.0f, 1.0f);
-        outStereoPcm[i * 2 + 0] = static_cast<int16_t>(l * 32767.0f);
-        outStereoPcm[i * 2 + 1] = static_cast<int16_t>(r * 32767.0f);
+    for (size_t i = 0; i < emitSamples; ++i) {
+        float s = m_sysBlock[i] * sysGain;
+        float m = m_micBlock[i] * micGain;
+        if (wantSys) {
+            outSysPcm[i] = static_cast<int16_t>(std::clamp(s, -1.0f, 1.0f) * 32767.0f);
+        }
+        if (wantMic) {
+            outMicPcm[i] = static_cast<int16_t>(std::clamp(m, -1.0f, 1.0f) * 32767.0f);
+        }
+        if (wantMixed) {
+            outMixedPcm[i] = static_cast<int16_t>(std::clamp(s + m, -1.0f, 1.0f) * 32767.0f);
+        }
     }
 
-    outFrames = static_cast<uint32_t>(totalFrames);
+    outFrames = static_cast<uint32_t>(emitFrames);
     return true;
 }
 

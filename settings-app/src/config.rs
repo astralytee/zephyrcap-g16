@@ -89,6 +89,39 @@ impl ResolutionMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioTrackMode {
+    Single,
+    Separate,
+    MixedAndSeparate,
+}
+
+impl AudioTrackMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AudioTrackMode::Single => "single",
+            AudioTrackMode::Separate => "separate",
+            AudioTrackMode::MixedAndSeparate => "mixed_and_separate",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            AudioTrackMode::Separate => "Separate Tracks (2 Tracks — System + Mic)",
+            AudioTrackMode::MixedAndSeparate => "Mixed + Separate (3 Tracks — Mixed + System + Mic)",
+            AudioTrackMode::Single => "Single Mixed Track (1 Track — System + Mic)",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "single" | "mixed" | "combined" => AudioTrackMode::Single,
+            "mixed_and_separate" | "all" | "three" | "3" => AudioTrackMode::MixedAndSeparate,
+            _ => AudioTrackMode::Separate,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppConfig {
     // Video
@@ -112,6 +145,7 @@ pub struct AppConfig {
     // Audio
     pub capture_audio: bool,
     pub capture_mic: bool,
+    pub audio_track_mode: AudioTrackMode,
     pub audio_kbps: u32,
     pub system_volume: u32,
     pub mic_volume: u32,
@@ -158,6 +192,7 @@ impl Default for AppConfig {
 
             capture_audio: true,
             capture_mic: true,
+            audio_track_mode: AudioTrackMode::Separate,
             audio_kbps: 192,
             system_volume: 100,
             mic_volume: 100,
@@ -200,8 +235,21 @@ impl AppConfig {
         PathBuf::from("zephyrcap.ini")
     }
 
+    pub fn active_audio_track_count(&self) -> u32 {
+        match (self.capture_audio, self.capture_mic) {
+            (false, false) => 0,
+            (true, false) | (false, true) => 1,
+            (true, true) => match self.audio_track_mode {
+                AudioTrackMode::Single => 1,
+                AudioTrackMode::Separate => 2,
+                AudioTrackMode::MixedAndSeparate => 3,
+            },
+        }
+    }
+
     pub fn estimated_buffer_mb(&self) -> f64 {
-        let total_kbps = self.video_kbps as f64 + if self.capture_audio { self.audio_kbps as f64 } else { 0.0 };
+        let tracks = self.active_audio_track_count() as f64;
+        let total_kbps = self.video_kbps as f64 + (self.audio_kbps as f64 * tracks);
         (total_kbps * self.buffer_seconds as f64) / 8.0 / 1024.0
     }
 
@@ -336,6 +384,7 @@ impl AppConfig {
                 "filename_prefix" if !val.is_empty() => cfg.filename_prefix = val.to_string(),
                 "capture_audio" => cfg.capture_audio = parse_bool(val, cfg.capture_audio),
                 "capture_mic" => cfg.capture_mic = parse_bool(val, cfg.capture_mic),
+                "audio_track_mode" => cfg.audio_track_mode = AudioTrackMode::from_str(val),
                 "audio_kbps" => {
                     if let Ok(n) = val.parse::<u32>() {
                         cfg.audio_kbps = match n {
@@ -402,6 +451,7 @@ impl AppConfig {
              [audio]\n\
              capture_audio={}\n\
              capture_mic={}\n\
+             audio_track_mode={}\n\
              audio_kbps={}\n\
              system_volume={}\n\
              mic_volume={}\n\
@@ -437,6 +487,7 @@ impl AppConfig {
             self.filename_prefix,
             self.capture_audio,
             self.capture_mic,
+            self.audio_track_mode.as_str(),
             self.audio_kbps,
             self.system_volume,
             self.mic_volume,
@@ -483,6 +534,7 @@ mod tests {
     #[test]
     fn ini_roundtrip_20min_240fps() {
         let mut cfg = AppConfig::default();
+        assert_eq!(cfg.audio_track_mode, AudioTrackMode::Separate);
         cfg.resolution_mode = ResolutionMode::Custom;
         cfg.width = 2560;
         cfg.height = 1280;
@@ -490,6 +542,7 @@ mod tests {
         cfg.video_kbps = 35000;
         cfg.buffer_seconds = 1200;
         cfg.max_buffer_mb = 6144;
+        cfg.audio_track_mode = AudioTrackMode::MixedAndSeparate;
         cfg.hotkey_save_replay = "Ctrl+Shift+F10".to_string();
         cfg.pause_on_battery = true;
 
@@ -504,8 +557,16 @@ mod tests {
         cfg.video_kbps = 32000;
         cfg.audio_kbps = 0;
         cfg.capture_audio = false;
+        cfg.capture_mic = false;
         cfg.buffer_seconds = 1200; // 20 min @ 32 Mbps = 4,800,000 KB = 4687.5 MB
         let mb = cfg.estimated_buffer_mb();
         assert!((mb - 4687.5).abs() < 0.1);
+
+        cfg.capture_audio = true;
+        cfg.capture_mic = true;
+        cfg.audio_track_mode = AudioTrackMode::Separate;
+        assert_eq!(cfg.active_audio_track_count(), 2);
+        cfg.audio_track_mode = AudioTrackMode::MixedAndSeparate;
+        assert_eq!(cfg.active_audio_track_count(), 3);
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "zephyrcap-settings"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Standalone Rust Settings & Telemetry GUI for ZephyrCap G16 (ASUS ROG Zephyrus G16 GU605CR)"
 

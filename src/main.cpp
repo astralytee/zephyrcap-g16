@@ -59,6 +59,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     std::filesystem::path smokeOutput;
     bool overrideCodec = false;
     VideoCodec cliCodec = VideoCodec::HEVC;
+    bool overrideAudioMode = false;
+    AudioTrackMode cliAudioMode = AudioTrackMode::Separate;
     uint32_t cliWidth = 0;
     uint32_t cliHeight = 0;
     uint32_t cliFps = 0;
@@ -76,6 +78,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         else if (arg == L"--codec" && i + 1 < argc) {
             cliCodec = codecFromString(wideToUtf8(argv[++i]), VideoCodec::HEVC);
             overrideCodec = true;
+        } else if (arg == L"--audio-mode" && i + 1 < argc) {
+            cliAudioMode = audioTrackModeFromString(wideToUtf8(argv[++i]), AudioTrackMode::Separate);
+            overrideAudioMode = true;
         } else if (arg == L"--width" && i + 1 < argc) cliWidth = static_cast<uint32_t>(_wtoi(argv[++i]));
         else if (arg == L"--height" && i + 1 < argc) cliHeight = static_cast<uint32_t>(_wtoi(argv[++i]));
         else if (arg == L"--fps" && i + 1 < argc) cliFps = static_cast<uint32_t>(_wtoi(argv[++i]));
@@ -116,6 +121,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     if (smokeTest) {
         attachConsoleForCli();
         if (overrideCodec) cfg.codec = cliCodec;
+        if (overrideAudioMode) cfg.audioTrackMode = cliAudioMode;
         if (cliWidth > 0 && cliHeight > 0) {
             cfg.resolutionMode = ResolutionMode::Custom;
             cfg.width = cliWidth;
@@ -164,18 +170,31 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                     st.desktopWidth, st.desktopHeight, st.monitorRefreshHz,
                     st.targetWidth, st.targetHeight, st.targetFps, st.videoBitrateKbps);
         std::printf("Cores:   %s\n", st.coreSummary.c_str());
+        std::printf("Audio:   mode=%s, activeTracks=%u [",
+                    audioTrackModeToString(st.audioTrackMode).c_str(), st.audioTrackCount);
+        for (size_t i = 0; i < st.audioTrackNames.size(); ++i) {
+            if (i > 0) std::printf(", ");
+            std::printf("%s", st.audioTrackNames[i].c_str());
+        }
+        std::printf("]\n");
         std::printf("Stats:   encoded=%llu, dropped=%llu, audioPkts=%llu, buf=%.2fs, bytes=%zu\n",
                     static_cast<unsigned long long>(st.encodedVideoFrames),
                     static_cast<unsigned long long>(st.droppedVideoFrames),
                     static_cast<unsigned long long>(st.encodedAudioPackets),
                     st.bufferStats.bufferedSeconds,
                     st.bufferStats.totalBytes);
-        std::printf("Verify:  saved=%s, valid=%s, mp4=%ux%u, decoded=%u, audio=%s, err=%s\n",
+        std::printf("Verify:  saved=%s, valid=%s, mp4=%ux%u, decoded=%u, audioTracks=%u [",
                     saved ? "true" : "false",
                     ver.valid ? "true" : "false",
                     ver.width, ver.height, ver.decodedVideoFrames,
-                    ver.hasAudioStream ? "true" : "false",
-                    saved ? ver.errorMessage.c_str() : saveErr.c_str());
+                    ver.audioStreamCount);
+        bool allAudioTracksDecoded = (ver.audioStreamCount >= st.audioTrackCount);
+        for (size_t i = 0; i < ver.decodedAudioSamplesPerTrack.size(); ++i) {
+            if (i > 0) std::printf(", ");
+            std::printf("T%zu=%u", i + 1, ver.decodedAudioSamplesPerTrack[i]);
+            if (ver.decodedAudioSamplesPerTrack[i] == 0) allAudioTracksDecoded = false;
+        }
+        std::printf("], err=%s\n", saved ? ver.errorMessage.c_str() : saveErr.c_str());
 
         std::error_code ec;
         std::filesystem::remove(smokeOutput, ec);
@@ -183,7 +202,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
         MFShutdown();
         Logger::shutdown();
         if (SUCCEEDED(hrCom)) CoUninitialize();
-        return (saved && ver.valid) ? 0 : 4;
+        return (saved && ver.valid && allAudioTracksDecoded) ? 0 : 4;
     }
 
     HANDLE singleInstance = CreateMutexW(nullptr, TRUE, L"Local\\ZephyrCapG16SingleInstance");

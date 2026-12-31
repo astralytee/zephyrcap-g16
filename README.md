@@ -17,7 +17,8 @@ Built as the next-generation evolution of [`zencap-ux434fl`](https://github.com/
    - **2 SoC LPE-Cores (`0xC000` — Cores 14–15, EcoQoS + `THREAD_MODE_BACKGROUND_BEGIN`):** Background MP4 flush, Tray UI, and Named Pipe IPC.
 3. **20-Minute Zero-Copy RAM Ring Buffer:** Uses immutable `std::shared_ptr<const std::vector<uint8_t>>` packet payloads so saving a **20-minute (1,200 s)** replay (~4.5–6 GB) executes with **~0 MB extra RAM duplication spike** and zero disk writes during gameplay. Includes a free-disk-space preflight guard before muxing.
 4. **MUX Switch & Advanced Optimus Auto-Recovery:** Automatically binds to whichever GPU drives `MONITORINFOF_PRIMARY` (RTX 5070 Ti in dGPU/MUX mode, Intel Arc 140T QSV in Optimus/battery mode) and seamlessly recovers on `DXGI_ERROR_ACCESS_LOST` when Advanced Optimus switches displays.
-5. **Standalone Rust Settings & Live Telemetry App (`ZephyrCapSettings.exe`):** Native `eframe`/`egui` desktop app talking to `ZephyrCap.exe` over Windows Named Pipe `\\.\pipe\ZephyrCapControl` — live telemetry, press-to-bind hotkeys, 15 s–20 min length slider with live RAM calculator, audio mixer + mic noise gate, and one-click Zephyrus G16 profiles with instant live reload.
+5. **Multi-Track MP4 Audio (Separate System + Microphone Tracks):** Captures WASAPI System Loopback and Microphone into frame-locked stereo AAC-LC tracks written as independent MP4 audio tracks (`co64` >4 GB safe, `alternate_group = 0`, labeled `System Audio` / `Microphone` for DaVinci Resolve, Premiere Pro, CapCut, and Audacity). Supports **Separate (2 Tracks, default)**, **Mixed + Separate (3 Tracks)**, and **Single Mixed Track** for both instant replays and manual recordings.
+6. **Standalone Rust Settings & Live Telemetry App (`ZephyrCapSettings.exe`):** Native `eframe`/`egui` desktop app talking to `ZephyrCap.exe` over Windows Named Pipe `\\.\pipe\ZephyrCapControl` — live telemetry, press-to-bind hotkeys, 15 s–20 min length slider with live RAM calculator, multi-track audio mode selector + mic noise gate, and one-click Zephyrus G16 profiles with instant live reload.
 
 ---
 
@@ -27,7 +28,8 @@ Tested live on **Windows 11 Build 26300**, **RTX 5070 Ti Laptop GPU (Driver 610.
 
 | Test Profile | Hardware Encoder (Zero-Copy D3D11) | Output MP4 | Decoded Frames Verified | Audio (48 kHz AAC 192k) | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Source 2560×1600 @ 240 FPS (HEVC)** | `NVIDIA HEVC Encoder MFT` | `2560×1600` | 300/300 | Yes | **PASS** |
+| **Source 2560×1600 @ 240 FPS (HEVC, Separate Audio)** | `NVIDIA HEVC Encoder MFT` | `2560×1600` | 300/300 | 2 Tracks (`System Audio` + `Microphone`) | **PASS** |
+| **Source 2560×1600 @ 240 FPS (HEVC, Mixed+Separate)** | `NVIDIA HEVC Encoder MFT` | `2560×1600` | 300/300 | 3 Tracks (`Mixed` + `System` + `Mic`) | **PASS** |
 | **2560×1280 @ 240 FPS (HEVC)** | `NVIDIA HEVC Encoder MFT` | `2560×1280` | 300/300 | Yes | **PASS** |
 | **Source 2560×1600 @ 240 FPS (AV1)** | `NVIDIA AV1 Encoder MFT` (Blackwell 9th-Gen) | `2560×1600` | 300/300 | Yes | **PASS** |
 | **1920×1080 @ 120 FPS (H.264)** | `NVIDIA H.264 Encoder MFT` | `1920×1080` | 300/300 | Yes | **PASS** |

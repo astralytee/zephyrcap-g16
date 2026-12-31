@@ -26,21 +26,24 @@ void ReplayBuffer::setVideoFormat(VideoCodec codec, uint32_t width, uint32_t hei
     m_videoBitrateBps = bitrateBps;
 }
 
-void ReplayBuffer::setAudioFormat(uint32_t sampleRate, uint32_t channels, uint32_t bitrateBps) {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_audioSampleRate = sampleRate;
-    m_audioChannels = channels;
-    m_audioBitrateBps = bitrateBps;
-}
-
 void ReplayBuffer::setVideoSequenceHeader(std::vector<uint8_t> seqHeader) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_videoSeqHeader = std::move(seqHeader);
 }
 
-void ReplayBuffer::setAacUserData(std::vector<uint8_t> userData) {
+void ReplayBuffer::setAudioTrackFormat(uint32_t trackIndex, std::string name,
+                                       uint32_t sampleRate, uint32_t channels, uint32_t bitrateBps,
+                                       std::vector<uint8_t> aacUserData) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_aacUserData = std::move(userData);
+    if (trackIndex >= m_audioTracks.size()) {
+        m_audioTracks.resize(static_cast<size_t>(trackIndex) + 1);
+    }
+    auto& t = m_audioTracks[trackIndex];
+    t.name = std::move(name);
+    t.sampleRate = sampleRate;
+    t.channels = channels;
+    t.bitrateBps = bitrateBps;
+    t.aacUserData = std::move(aacUserData);
 }
 
 void ReplayBuffer::pushVideo(EncodedPacket pkt) {
@@ -50,27 +53,32 @@ void ReplayBuffer::pushVideo(EncodedPacket pkt) {
     evictLocked();
 }
 
-void ReplayBuffer::pushAudio(EncodedPacket pkt) {
+void ReplayBuffer::pushAudio(uint32_t trackIndex, EncodedPacket pkt) {
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (trackIndex >= m_audioTracks.size()) {
+        m_audioTracks.resize(static_cast<size_t>(trackIndex) + 1);
+    }
     m_currentBytes += pkt.byteSize();
-    m_audio.push_back(std::move(pkt));
+    m_audioTracks[trackIndex].packets.push_back(std::move(pkt));
     evictLocked();
 }
 
 void ReplayBuffer::clear() {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_video.clear();
-    m_audio.clear();
+    m_audioTracks.clear();
     m_currentBytes = 0;
 }
 
 void ReplayBuffer::evictLocked() {
     if (m_video.empty()) {
-        while (m_audio.size() > 1 &&
-               (m_audio.back().pts100ns - m_audio.front().pts100ns > m_keepDuration100ns ||
-                m_currentBytes > m_maxBytes)) {
-            m_currentBytes -= m_audio.front().byteSize();
-            m_audio.pop_front();
+        for (auto& track : m_audioTracks) {
+            while (track.packets.size() > 1 &&
+                   (track.packets.back().pts100ns - track.packets.front().pts100ns > m_keepDuration100ns ||
+                    m_currentBytes > m_maxBytes)) {
+                m_currentBytes -= track.packets.front().byteSize();
+                track.packets.pop_front();
+            }
         }
         return;
     }
@@ -111,9 +119,11 @@ void ReplayBuffer::evictLocked() {
 
     if (!m_video.empty()) {
         int64_t oldestVideoPts = m_video.front().pts100ns;
-        while (!m_audio.empty() && m_audio.front().pts100ns < oldestVideoPts) {
-            m_currentBytes -= m_audio.front().byteSize();
-            m_audio.pop_front();
+        for (auto& track : m_audioTracks) {
+            while (!track.packets.empty() && track.packets.front().pts100ns < oldestVideoPts) {
+                m_currentBytes -= track.packets.front().byteSize();
+                track.packets.pop_front();
+            }
         }
     }
 }
@@ -122,15 +132,11 @@ ReplaySnapshot ReplayBuffer::snapshot() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     ReplaySnapshot snap{};
     snap.videoSequenceHeader = m_videoSeqHeader;
-    snap.aacUserData = m_aacUserData;
     snap.videoCodec = m_codec;
     snap.videoWidth = m_width;
     snap.videoHeight = m_height;
     snap.videoFps = m_fps;
     snap.videoBitrateBps = m_videoBitrateBps;
-    snap.audioSampleRate = m_audioSampleRate;
-    snap.audioChannels = m_audioChannels;
-    snap.audioBitrateBps = m_audioBitrateBps;
 
     if (m_video.empty()) return snap;
 
@@ -165,13 +171,26 @@ ReplaySnapshot ReplayBuffer::snapshot() const {
         snap.videoPackets.push_back(m_video[i]); // Zero-copy shared_ptr refcount bump!
     }
 
-    snap.audioPackets.reserve(m_audio.size());
-    for (const auto& ap : m_audio) {
-        if (ap.pts100ns >= snap.basePts100ns) {
-            totalBytes += ap.byteSize();
-            snap.audioPackets.push_back(ap);
+    snap.audioTracks.reserve(m_audioTracks.size());
+    for (const auto& track : m_audioTracks) {
+        AudioTrackSnapshot ts{};
+        ts.name = track.name;
+        ts.aacUserData = track.aacUserData;
+        ts.sampleRate = track.sampleRate;
+        ts.channels = track.channels;
+        ts.bitrateBps = track.bitrateBps;
+        ts.packets.reserve(track.packets.size());
+        for (const auto& ap : track.packets) {
+            if (ap.pts100ns >= snap.basePts100ns) {
+                totalBytes += ap.byteSize();
+                ts.packets.push_back(ap);
+            }
+        }
+        if (!ts.packets.empty()) {
+            snap.audioTracks.push_back(std::move(ts));
         }
     }
+
     snap.estimatedPayloadBytes = totalBytes;
     return snap;
 }
@@ -180,7 +199,10 @@ ReplayBufferStats ReplayBuffer::stats() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     ReplayBufferStats s{};
     s.videoPacketCount = m_video.size();
-    s.audioPacketCount = m_audio.size();
+    s.audioTrackCount = m_audioTracks.size();
+    for (const auto& track : m_audioTracks) {
+        s.audioPacketCount += track.packets.size();
+    }
     s.totalBytes = m_currentBytes;
     s.maxBytes = m_maxBytes;
     s.targetSeconds = m_targetSeconds;
